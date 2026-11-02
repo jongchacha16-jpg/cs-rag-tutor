@@ -1,0 +1,8 @@
+[
+  {"subject": "algorithms", "q": "퀵정렬의 최악 시간복잡도와 그 이유는?", "must_include": ["n^2", "피벗"]},
+  {"subject": "algorithms", "q": "B-tree와 B+tree의 차이는?", "must_include": ["리프", "포인터"]},
+  {"subject": "os", "q": "데드락 발생 4조건은?", "must_include": ["상호 배제", "순환 대기"]},
+  {"subject": "database", "q": "2단계 잠금(2PL)이 직렬가능성을 보장하는 이유는?", "must_include": ["확장", "축소"]},
+  {"subject": "network", "q": "TCP 3-way handshake 과정은?", "must_include": ["SYN", "ACK"]},
+  {"subject": "architecture", "q": "캐시 미스의 세 종류는?", "must_include": ["compulsory", "capacity", "conflict"]}
+]
