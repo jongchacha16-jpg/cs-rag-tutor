@@ -4,10 +4,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    # 무료 LLM API (OpenAI 호환; 기본 Google Gemini 무료 티어)
+    # LLM (OpenAI 호환 규격). LLM_BASE_URL 교체로 Gemini/Groq/OpenRouter 전환 가능
     llm_api_key: str = ""
-    llm_model: str = "gemini-2.5-flash"
-    llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    llm_model: str = "gpt-4o-mini"
+    llm_base_url: str = "https://api.openai.com/v1"
     # (구) Anthropic — core/anthropic.py 하위 호환용
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-fable-5-1"
