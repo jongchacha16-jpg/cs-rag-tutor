@@ -5,6 +5,7 @@
 LLM_BASE_URL·LLM_MODEL 만 바꾸면 Groq, OpenRouter 등 다른 OpenAI 호환 API로 교체 가능.
 """
 import json
+import sys
 
 import httpx
 
@@ -12,6 +13,18 @@ from core.config import settings
 
 MODEL = settings.llm_model
 _BASE = settings.llm_base_url.rstrip("/")
+
+# 테스트에서 httpx.MockTransport 를 끼워 넣기 위한 훅. None 이면 httpx 기본 transport.
+# 운영 동작은 None 일 때와 완전히 동일하다.
+_transport = None
+
+
+def _sync_client() -> httpx.Client:
+    return httpx.Client(transport=_transport, timeout=120)
+
+
+def _async_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=_transport, timeout=httpx.Timeout(120, connect=10))
 
 
 def cached_system(text: str) -> str:
@@ -65,8 +78,9 @@ class _Message:
 
 class _Messages:
     def create(self, *, messages: list[dict], model: str = "", max_tokens: int = 1024, system=None) -> _Message:
-        r = httpx.post(f"{_BASE}/chat/completions", headers=_headers(),
-                       json=_to_openai(system, messages, model or MODEL, max_tokens), timeout=120)
+        with _sync_client() as c:
+            r = c.post(f"{_BASE}/chat/completions", headers=_headers(),
+                       json=_to_openai(system, messages, model or MODEL, max_tokens))
         r.raise_for_status()
         d = r.json()
         return _Message(d["choices"][0]["message"]["content"] or "", d.get("usage"))
@@ -79,18 +93,30 @@ class _AsyncStream:
         self._text = ""
 
     async def __aenter__(self):
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=10))
-        self._ctx = self._client.stream("POST", f"{_BASE}/chat/completions",
-                                        headers=_headers(), json=self._body)
-        self._resp = await self._ctx.__aenter__()
-        if self._resp.status_code >= 400:
-            await self._resp.aread()
-            self._resp.raise_for_status()
+        # __aenter__ 가 예외로 끝나면 __aexit__ 는 호출되지 않는다. 열어 둔 것은 여기서 직접 닫는다.
+        self._client = _async_client()
+        ctx, entered = None, False
+        try:
+            ctx = self._client.stream("POST", f"{_BASE}/chat/completions",
+                                      headers=_headers(), json=self._body)
+            self._resp = await ctx.__aenter__()
+            entered = True
+            if self._resp.status_code >= 400:
+                await self._resp.aread()
+                self._resp.raise_for_status()
+        except BaseException:
+            if entered:
+                await ctx.__aexit__(*sys.exc_info())
+            await self._client.aclose()
+            raise
+        self._ctx = ctx
         return self
 
     async def __aexit__(self, *exc):
-        await self._ctx.__aexit__(*exc)
-        await self._client.aclose()
+        try:
+            await self._ctx.__aexit__(*exc)
+        finally:
+            await self._client.aclose()
 
     @property
     def text_stream(self):
