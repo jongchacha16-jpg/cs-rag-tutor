@@ -6,9 +6,11 @@ LLM_BASE_URL·LLM_MODEL 만 바꾸면 Groq, OpenRouter 등 다른 OpenAI 호환 
 """
 import json
 import sys
+from datetime import datetime, timezone
 
 import httpx
 
+from core import observability as obs
 from core.config import settings
 
 MODEL = settings.llm_model
@@ -83,12 +85,25 @@ class _Message:
 
 class _Messages:
     def create(self, *, messages: list[dict], model: str = "", max_tokens: int = 1024, system=None) -> _Message:
-        with _sync_client() as c:
-            r = c.post(f"{_BASE}/chat/completions", headers=_headers(),
-                       json=_to_openai(system, messages, model or MODEL, max_tokens))
-        r.raise_for_status()
-        d = r.json()
-        return _Message(d["choices"][0]["message"]["content"] or "", d.get("usage"))
+        body = _to_openai(system, messages, model or MODEL, max_tokens)
+        span = obs.start_observation(
+            "llm.create", as_type="generation", model=body["model"],
+            model_parameters={settings.llm_max_tokens_param: max_tokens},
+            input=body["messages"])
+        try:
+            with _sync_client() as c:
+                r = c.post(f"{_BASE}/chat/completions", headers=_headers(), json=body)
+            r.raise_for_status()
+            d = r.json()
+            msg = _Message(d["choices"][0]["message"]["content"] or "", d.get("usage"))
+            span.update(output=msg.content[0].text, usage_details=obs.usage_details(msg.usage))
+            return msg
+        except BaseException as e:
+            span.update(level="ERROR", status_message=f"{type(e).__name__}: {e}")
+            raise
+        finally:
+            # 성공·실패·취소 어느 경로로도 스팬을 닫는다 (게이트 G4)
+            span.end()
 
 
 class _AsyncStream:
@@ -96,9 +111,19 @@ class _AsyncStream:
         self._body = body
         self._usage: dict | None = None
         self._text = ""
+        self._span = obs.NULL_SPAN
+        self._started_at: datetime | None = None
+        self._first_token_at: datetime | None = None
 
     async def __aenter__(self):
-        # __aenter__ 가 예외로 끝나면 __aexit__ 는 호출되지 않는다. 열어 둔 것은 여기서 직접 닫는다.
+        # __aenter__ 가 예외로 끝나면 __aexit__ 는 호출되지 않는다.
+        # 열어 둔 것(클라이언트·스팬)은 여기서 직접 닫는다.
+        self._span = obs.start_observation(
+            "llm.stream", as_type="generation", model=self._body["model"],
+            model_parameters={k: v for k, v in self._body.items()
+                              if k in ("max_tokens", "max_completion_tokens", "stream")},
+            input=self._body["messages"])
+        self._started_at = datetime.now(timezone.utc)
         self._client = _async_client()
         ctx, entered = None, False
         try:
@@ -110,12 +135,15 @@ class _AsyncStream:
                 await self._resp.aread()
                 self._resp.raise_for_status()
         except BaseException:
-            # ctx 정리가 실패해도 클라이언트는 반드시 닫는다 (__aexit__ 와 같은 보장)
+            # ctx 정리가 실패해도 클라이언트와 스팬은 반드시 닫는다
             try:
                 if entered:
                     await ctx.__aexit__(*sys.exc_info())
             finally:
-                await self._client.aclose()
+                try:
+                    await self._client.aclose()
+                finally:
+                    self._end_span(sys.exc_info())
             raise
         self._ctx = ctx
         return self
@@ -124,7 +152,33 @@ class _AsyncStream:
         try:
             await self._ctx.__aexit__(*exc)
         finally:
-            await self._client.aclose()
+            try:
+                await self._client.aclose()
+            finally:
+                # 정상 종료·예외·클라이언트 중도 이탈 전부 이 경로를 지난다 (게이트 G4)
+                self._end_span(exc)
+
+    def _end_span(self, exc) -> None:
+        usage = _Usage(self._usage)
+        kw: dict = {"output": self._text, "usage_details": obs.usage_details(usage)}
+        if self._first_token_at is not None:
+            # completion_start_time 은 넘기지만 Langfuse v2 읽기에서 되읽히지 않는 것을
+            # 확인했다(2026-11-12). 검증되지 않은 필드에 의존하지 않도록 직접 계산한
+            # 값을 metadata 에도 남긴다.
+            kw["completion_start_time"] = self._first_token_at
+            if self._started_at is not None:
+                kw["metadata"] = {
+                    "time_to_first_token_s": round(
+                        (self._first_token_at - self._started_at).total_seconds(), 3)}
+        if exc and exc[0] is not None:
+            kw["level"] = "ERROR"
+            kw["status_message"] = f"{exc[0].__name__}: {exc[1]}"
+        elif self._usage is None:
+            # G2 실패 모드를 스팬에 드러낸다. 조용한 0 은 디버깅을 불가능하게 만든다.
+            kw["level"] = "WARNING"
+            kw["status_message"] = "usage 청크 미수신 — 토큰 집계 불가 (스트림 중단 또는 include_usage 미지원)"
+        self._span.update(**kw)
+        self._span.end()
 
     @property
     def text_stream(self):
@@ -143,6 +197,8 @@ class _AsyncStream:
             for ch in chunk.get("choices") or []:
                 delta = (ch.get("delta") or {}).get("content")
                 if delta:
+                    if self._first_token_at is None:
+                        self._first_token_at = datetime.now(timezone.utc)
                     self._text += delta
                     yield delta
 

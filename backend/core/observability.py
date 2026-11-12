@@ -1,0 +1,109 @@
+"""Langfuse 관측 — 키가 없으면 전체가 no-op 이 된다 (제약 C3).
+
+`core/llm.py` 가 이 프로젝트 모든 LLM 호출의 단일 통로이므로 계측을 거기에만 둔다.
+호출부(chain.py, diagnose.py, curriculum.py)는 변경하지 않는다 (제약 C1).
+
+설계 원칙 두 가지:
+  1. 관측은 절대 앱을 깨뜨리지 않는다. 초기화·스팬 생성 실패는 경고만 남기고 계속 간다.
+  2. 호출부가 `if langfuse:` 로 분기하지 않는다. 꺼져 있으면 NULL_SPAN 이 조용히 받는다.
+"""
+import logging
+from typing import Any
+
+from core.config import settings
+
+logger = logging.getLogger(__name__)
+
+_client = None
+_initialized = False
+
+
+def client():
+    """Langfuse 클라이언트 또는 None. 최초 호출에서 한 번만 초기화한다."""
+    global _client, _initialized
+    if _initialized:
+        return _client
+    _initialized = True
+
+    pk, sk, url = (settings.langfuse_public_key,
+                   settings.langfuse_secret_key,
+                   settings.langfuse_base_url)
+    if not (pk and sk):
+        return None  # 계측 비활성 — 정상 경로다 (C3)
+    if not url:
+        logger.warning(
+            "Langfuse 키가 설정됐으나 LANGFUSE_BASE_URL 이 비어 있어 계측을 끕니다. "
+            "키는 리전에 묶여 있으므로 호스트를 함께 지정해야 합니다.")
+        return None
+    try:
+        from langfuse import Langfuse
+        _client = Langfuse(public_key=pk, secret_key=sk, base_url=url)
+    except Exception as e:  # 패키지 부재·인증 설정 오류 등
+        logger.warning("Langfuse 초기화 실패 — 계측 없이 계속합니다: %s", e)
+        _client = None
+    return _client
+
+
+class _NullSpan:
+    """계측이 꺼져 있을 때의 빈 스팬. 호출부에 분기를 만들지 않기 위해 존재한다."""
+
+    def update(self, **_: Any) -> "_NullSpan":
+        return self
+
+    def end(self, **_: Any) -> "_NullSpan":
+        return self
+
+
+NULL_SPAN = _NullSpan()
+
+
+def start_observation(name: str, as_type: str = "span", **kw):
+    """스팬을 열고 객체를 돌려준다. 끝낼 책임은 호출자에게 있다(`.end()`).
+
+    컨텍스트 매니저를 쓰지 않는 이유: 스트리밍은 `__aenter__` 에서 열고
+    `__aexit__` 에서 닫아야 해서 `with` 블록 하나에 담기지 않는다.
+    """
+    c = client()
+    if c is None:
+        return NULL_SPAN
+    try:
+        return c.start_observation(name=name, as_type=as_type, **kw)
+    except Exception as e:
+        logger.warning("Langfuse 스팬 생성 실패 — 계측 없이 계속합니다: %s", e)
+        return NULL_SPAN
+
+
+def flush() -> None:
+    """전송 대기 중인 이벤트를 밀어낸다. 짧게 끝나는 스크립트·서버 종료 시 필요하다."""
+    c = client()
+    if c is None:
+        return
+    try:
+        c.flush()
+    except Exception as e:
+        logger.warning("Langfuse flush 실패: %s", e)
+
+
+def shutdown() -> None:
+    """전송을 밀어내고 클라이언트를 정리한다. 서버·스크립트 종료 시 호출한다."""
+    c = client()
+    if c is None:
+        return
+    try:
+        c.shutdown()
+    except Exception as e:
+        logger.warning("Langfuse shutdown 실패: %s", e)
+
+
+def usage_details(usage) -> dict:
+    """`_Usage` → Langfuse `usage_details`.
+
+    `input` 은 캐시 적중분을 제외한 값이다(`core/llm.py` 의 `_Usage` 참조).
+    0 인 항목은 보내지 않아 UI 를 어지럽히지 않는다.
+    """
+    d = {"input": usage.input_tokens, "output": usage.output_tokens}
+    for key in ("cache_read_input_tokens", "cache_write_tokens", "reasoning_tokens"):
+        v = getattr(usage, key, 0)
+        if v:
+            d[key] = v
+    return d

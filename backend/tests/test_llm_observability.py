@@ -1,0 +1,223 @@
+"""Langfuse 계측 검증 — 가짜 클라이언트로 스팬 수명주기를 단정한다.
+
+실제 Langfuse 서버에 붙지 않는다(핸드오프 §8.3). 검증 대상은 스팬의
+개수·종료 여부·속성이고, trace_id 같은 비결정값에는 의존하지 않는다.
+"""
+import json
+
+import httpx
+import pytest
+
+from core import llm
+from core import observability as obs
+from core.config import settings
+from tests.conftest import sse
+
+
+class FakeSpan:
+    def __init__(self, name, attrs):
+        self.name, self.attrs = name, attrs
+        self.updates, self.ends = [], 0
+
+    def update(self, **kw):
+        self.updates.append(kw)
+        return self
+
+    def end(self, **_):
+        self.ends += 1
+        return self
+
+    @property
+    def merged(self) -> dict:
+        out = {}
+        for u in self.updates:
+            out.update(u)
+        return out
+
+
+class FakeClient:
+    def __init__(self):
+        self.spans: list[FakeSpan] = []
+
+    def start_observation(self, *, name, as_type="span", **kw):
+        sp = FakeSpan(name, {"as_type": as_type, **kw})
+        self.spans.append(sp)
+        return sp
+
+    def flush(self):
+        pass
+
+
+@pytest.fixture
+def lf(monkeypatch):
+    fake = FakeClient()
+    monkeypatch.setattr(obs, "client", lambda: fake)
+    return fake
+
+
+def _chat_response(text="4", usage=None):
+    body = {"choices": [{"message": {"content": text}, "finish_reason": "stop"}]}
+    if usage is not None:
+        body["usage"] = usage
+    return httpx.Response(200, json=body)
+
+
+def _stream(*, with_usage: bool):
+    lines = [json.dumps({"choices": [{"delta": {"content": c}}]}) for c in ("퀵", "정렬")]
+    if with_usage:
+        lines.append(json.dumps({"choices": [], "usage": {
+            "prompt_tokens": 41, "completion_tokens": 33,
+            "prompt_tokens_details": {"cached_tokens": 8}}}))
+    lines.append("[DONE]")
+    return sse(*lines)
+
+
+# ---------------------------------------------------------------- C3 no-op
+
+def test_C3_키가_없으면_스팬을_만들지_않고_동작은_그대로다(mock_llm):
+    """conftest 가 LANGFUSE_* 를 비워 두므로 이 테스트는 실제 no-op 경로를 탄다."""
+    assert settings.langfuse_public_key == ""
+    assert obs.client() is None
+
+    mock_llm.install(lambda req: _chat_response("4", usage={"prompt_tokens": 10, "completion_tokens": 2}))
+    m = llm.client.messages.create(messages=[{"role": "user", "content": "q"}])
+
+    assert m.content[0].text == "4"           # 결과 동일
+    assert m.usage.input_tokens == 10
+    assert obs.start_observation("x") is obs.NULL_SPAN
+
+
+def test_NULL_SPAN_은_어떤_호출에도_터지지_않는다():
+    obs.NULL_SPAN.update(output="x", usage_details={"input": 1}, level="ERROR").end()
+
+
+# ---------------------------------------------------------------- 동기 경로
+
+def test_동기_호출이_generation_스팬을_정확히_하나_남긴다(mock_llm, lf):
+    mock_llm.install(lambda req: _chat_response("4", usage={
+        "prompt_tokens": 33, "completion_tokens": 7,
+        "prompt_tokens_details": {"cached_tokens": 12},
+        "completion_tokens_details": {"reasoning_tokens": 5}}))
+    llm.client.messages.create(messages=[{"role": "user", "content": "2+2"}],
+                               system="너는 조수다", max_tokens=600)
+
+    assert len(lf.spans) == 1
+    sp = lf.spans[0]
+    assert sp.name == "llm.create"
+    assert sp.attrs["as_type"] == "generation"
+    assert sp.attrs["model"] == settings.llm_model
+    assert sp.attrs["model_parameters"] == {settings.llm_max_tokens_param: 600}
+    assert sp.attrs["input"][0]["role"] == "system"      # 실제로 보낸 메시지가 기록된다
+    assert sp.ends == 1
+
+    m = sp.merged
+    assert m["output"] == "4"
+    # input 은 캐시 적중분 제외(33-12), 0 인 항목은 보내지 않는다
+    assert m["usage_details"] == {"input": 21, "output": 7,
+                                 "cache_read_input_tokens": 12, "reasoning_tokens": 5}
+
+
+def test_동기_호출이_실패해도_스팬은_닫히고_ERROR_로_표시된다(mock_llm, lf):
+    mock_llm.install(lambda req: httpx.Response(400, json={"error": {"message": "bad"}}))
+    with pytest.raises(httpx.HTTPStatusError):
+        llm.client.messages.create(messages=[{"role": "user", "content": "q"}])
+
+    sp = lf.spans[0]
+    assert sp.ends == 1
+    assert sp.merged["level"] == "ERROR"
+    assert "HTTPStatusError" in sp.merged["status_message"]
+
+
+# ---------------------------------------------------------------- 스트리밍 경로
+
+async def test_스트리밍이_generation_스팬을_하나_남기고_첫토큰_시각을_기록한다(mock_llm, lf):
+    mock_llm.install(lambda req: httpx.Response(200, content=_stream(with_usage=True)))
+
+    async with llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}]) as st:
+        async for _ in st.text_stream:
+            pass
+        await st.get_final_message()
+
+    assert len(lf.spans) == 1
+    sp = lf.spans[0]
+    assert sp.name == "llm.stream"
+    assert sp.attrs["as_type"] == "generation"
+    assert sp.ends == 1
+
+    m = sp.merged
+    assert m["output"] == "퀵정렬"
+    assert m["usage_details"] == {"input": 33, "output": 33, "cache_read_input_tokens": 8}
+    assert m["completion_start_time"] is not None      # 첫 토큰 도착 시각
+    # Langfuse v2 읽기에서 completion_start_time 이 되읽히지 않는 것을 확인했으므로
+    # 직접 계산한 값을 metadata 에도 남긴다 (플랫폼 필드에 의존하지 않는다)
+    assert m["metadata"]["time_to_first_token_s"] >= 0
+    assert "level" not in m                            # 정상 경로에는 level 을 달지 않는다
+
+
+async def test_G2_usage_청크가_없으면_스팬에_WARNING_으로_드러난다(mock_llm, lf):
+    """조용히 0 이 되는 것이 문제였다. 0 이라는 사실 자체를 스팬에 남긴다."""
+    mock_llm.install(lambda req: httpx.Response(200, content=_stream(with_usage=False)))
+
+    async with llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}]) as st:
+        async for _ in st.text_stream:
+            pass
+
+    m = lf.spans[0].merged
+    assert m["usage_details"] == {"input": 0, "output": 0}
+    assert m["level"] == "WARNING"
+    assert "usage" in m["status_message"]
+
+
+async def test_G4_스트림을_중간에_끊어도_스팬이_닫힌다(mock_llm, lf):
+    mock_llm.install(lambda req: httpx.Response(200, content=_stream(with_usage=True)))
+
+    stream = llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}])
+    async with stream as st:
+        async for _ in st.text_stream:
+            break                                    # 클라이언트 중도 이탈
+
+    assert lf.spans[0].ends == 1
+    assert stream._client.is_closed
+
+
+async def test_G4_스트림_도중_예외에도_스팬이_닫히고_ERROR_가_남는다(mock_llm, lf):
+    mock_llm.install(lambda req: httpx.Response(200, content=_stream(with_usage=True)))
+
+    with pytest.raises(RuntimeError):
+        async with llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}]) as st:
+            async for _ in st.text_stream:
+                raise RuntimeError("소비자 쪽 폭발")
+
+    sp = lf.spans[0]
+    assert sp.ends == 1
+    assert sp.merged["level"] == "ERROR"
+    assert "RuntimeError" in sp.merged["status_message"]
+
+
+async def test_G4_스트림_시작이_4xx_여도_스팬이_닫힌다(mock_llm, lf):
+    """__aenter__ 가 실패하면 __aexit__ 가 호출되지 않는다 — 스팬 누수 지점."""
+    mock_llm.install(lambda req: httpx.Response(400, json={"error": {"message": "bad"}}))
+
+    stream = llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}])
+    with pytest.raises(httpx.HTTPStatusError):
+        async with stream:
+            pass
+
+    assert len(lf.spans) == 1
+    assert lf.spans[0].ends == 1
+    assert lf.spans[0].merged["level"] == "ERROR"
+    assert stream._client.is_closed
+
+
+# ---------------------------------------------------------------- 실패 내성
+
+def test_스팬_생성이_터져도_LLM_호출은_성공한다(mock_llm, monkeypatch):
+    """관측은 앱을 깨뜨리지 않는다."""
+    class Exploding:
+        def start_observation(self, **_):
+            raise RuntimeError("langfuse 장애")
+
+    monkeypatch.setattr(obs, "client", lambda: Exploding())
+    mock_llm.install(lambda req: _chat_response("4"))
+
+    assert llm.client.messages.create(messages=[{"role": "user", "content": "q"}]).content[0].text == "4"
