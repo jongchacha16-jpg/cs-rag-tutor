@@ -54,12 +54,17 @@ def _to_openai(system, messages: list[dict], model: str, max_tokens: int, stream
 class _Usage:
     def __init__(self, u: dict | None):
         u = u or {}
-        self.input_tokens = u.get("prompt_tokens", 0)
         self.output_tokens = u.get("completion_tokens", 0)
         # OpenAI 는 프롬프트 캐싱을 자동 적용하고 적중량을 prompt_tokens_details 로 보고한다.
         # 캐싱을 보고하지 않는 호환 엔드포인트에서는 0 이 된다.
         pd = u.get("prompt_tokens_details") or {}
         self.cache_read_input_tokens = pd.get("cached_tokens", 0)
+        # 의미 정렬: OpenAI 의 prompt_tokens 는 cached_tokens 를 **포함**하지만,
+        # 이 래퍼가 흉내내는 Anthropic 의 input_tokens 는 캐시 적중분을 **제외**한다.
+        # 소비처(chain.py 의 done 이벤트, Flutter 의 "in · cache · out" 표시)가 둘을 더해
+        # 쓰므로 그대로 두면 캐시 적중분이 이중 계산된다. 단가도 캐시 적중분이 더 싸므로
+        # 분리해 두는 쪽이 비용 계산에도 맞다.
+        self.input_tokens = max(u.get("prompt_tokens", 0) - self.cache_read_input_tokens, 0)
         self.cache_write_tokens = pd.get("cache_write_tokens", 0)
         cd = u.get("completion_tokens_details") or {}
         self.reasoning_tokens = cd.get("reasoning_tokens", 0)
@@ -105,9 +110,12 @@ class _AsyncStream:
                 await self._resp.aread()
                 self._resp.raise_for_status()
         except BaseException:
-            if entered:
-                await ctx.__aexit__(*sys.exc_info())
-            await self._client.aclose()
+            # ctx 정리가 실패해도 클라이언트는 반드시 닫는다 (__aexit__ 와 같은 보장)
+            try:
+                if entered:
+                    await ctx.__aexit__(*sys.exc_info())
+            finally:
+                await self._client.aclose()
             raise
         self._ctx = ctx
         return self

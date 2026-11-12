@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,14 +12,18 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.openai.com/v1"
     # 출력 토큰 상한 파라미터 이름. 신형 OpenAI 모델은 max_completion_tokens 를 요구하고
     # 구형/호환 엔드포인트(Gemini compat, Groq 등)는 max_tokens 를 받는다.
-    llm_max_tokens_param: str = "max_tokens"
+    # 오타가 들어가면 호환 엔드포인트는 알 수 없는 필드를 조용히 무시한다 — 그러면 출력
+    # 상한이 사라지고 free_max_tokens/paid_max_tokens 원가 통제가 무력화된다. Literal 로 막는다.
+    llm_max_tokens_param: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     # (구) Anthropic — core/anthropic.py 하위 호환용
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-fable-5-1"
     # Langfuse 관측 (Cloud Hobby). 키가 비면 계측 전체가 no-op 이 된다.
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
-    langfuse_base_url: str = "https://cloud.langfuse.com"
+    # 리전별 호스트. 키는 리전에 묶여 있으므로 기본값을 두지 않는다 —
+    # 키만 설정하고 호스트를 빼면 다른 리전으로 가서 인증이 실패한다.
+    langfuse_base_url: str = ""
 
     embed_provider: str = "voyage"  # voyage | local
     voyage_api_key: str = ""

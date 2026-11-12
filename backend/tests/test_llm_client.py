@@ -22,16 +22,23 @@ def _chat_response(text="4", usage=None):
 
 # ---------------------------------------------------------------- 요청 본문
 
-def test_요청_본문에_설정된_토큰_파라미터_이름을_쓴다(mock_llm):
-    """추론 모델은 max_completion_tokens 를, 호환 엔드포인트는 max_tokens 를 요구한다."""
+@pytest.mark.parametrize("param,other", [
+    ("max_tokens", "max_completion_tokens"),
+    ("max_completion_tokens", "max_tokens"),
+])
+def test_요청_본문에_설정된_토큰_파라미터_이름을_쓴다(mock_llm, monkeypatch, param, other):
+    """추론 모델은 max_completion_tokens 를, 호환 엔드포인트는 max_tokens 를 요구한다.
+
+    설정값을 그대로 단정하면 개발자 로컬 .env 에 따라 테스트 의미가 달라지고,
+    정작 잡아야 할 "이름을 잘못 고른" 버그를 못 잡는다. 두 값을 모두 명시로 검증한다.
+    """
+    monkeypatch.setattr(settings, "llm_max_tokens_param", param)
     rec = mock_llm.install(lambda req: _chat_response())
     llm.client.messages.create(messages=[{"role": "user", "content": "hi"}], max_tokens=77)
 
     body = rec.last_body
-    assert body[settings.llm_max_tokens_param] == 77
-    # 다른 이름으로는 보내지 않는다 (둘 다 보내면 400 이 된다)
-    other = "max_tokens" if settings.llm_max_tokens_param != "max_tokens" else "max_completion_tokens"
-    assert other not in body
+    assert body[param] == 77
+    assert other not in body   # 둘 다 보내면 400 이 된다
 
 
 def test_system_은_첫_메시지로_병합된다(mock_llm):
@@ -82,7 +89,7 @@ def test_T1_동기_호출의_usage_매핑(mock_llm):
     m = llm.client.messages.create(messages=[{"role": "user", "content": "2+2"}])
 
     assert m.content[0].text == "4"
-    assert m.usage.input_tokens == 33
+    assert m.usage.input_tokens == 21          # prompt_tokens 33 - cached 12 (F5 참조)
     assert m.usage.output_tokens == 7
     assert m.usage.cache_read_input_tokens == 12
     assert m.usage.cache_write_tokens == 3
@@ -141,7 +148,7 @@ async def test_T2_스트리밍_usage_가_수신된다(mock_llm):
 
     assert got == ["퀵", "정렬"]
     assert fin.content[0].text == "퀵정렬"
-    assert fin.usage.input_tokens == 41
+    assert fin.usage.input_tokens == 33        # prompt_tokens 41 - cached 8
     assert fin.usage.output_tokens == 33
     assert fin.usage.cache_read_input_tokens == 8
 
@@ -202,3 +209,37 @@ async def test_스트림_시작이_4xx_면_예외가_오르고_클라이언트�
         async with stream:
             pass
     assert stream._client.is_closed
+
+
+# ---------------------------------------------------------------- 리뷰 반영분
+
+def test_F4_토큰_파라미터_이름은_허용된_두_값만_받는다():
+    """오타가 들어가면 호환 엔드포인트가 조용히 무시해 출력 상한이 사라진다."""
+    import pydantic
+    from core.config import Settings
+
+    with pytest.raises(pydantic.ValidationError):
+        Settings(database_url="postgresql://x/y", llm_max_tokens_param="max_token")
+
+
+def test_F5_input_tokens_는_캐시_적중분을_제외한다(mock_llm):
+    """OpenAI prompt_tokens 는 cached_tokens 를 포함하지만, 이 래퍼가 흉내내는
+    Anthropic 의미에서는 제외다. 소비처가 in + cache + out 을 더해 쓰므로
+    그대로 두면 캐시 적중분이 이중 계산된다."""
+    mock_llm.install(lambda req: _chat_response("ok", usage={
+        "prompt_tokens": 3000, "completion_tokens": 100,
+        "prompt_tokens_details": {"cached_tokens": 2500},
+    }))
+    u = llm.client.messages.create(messages=[{"role": "user", "content": "q"}]).usage
+
+    assert u.cache_read_input_tokens == 2500
+    assert u.input_tokens == 500                       # 3000 - 2500
+    assert u.input_tokens + u.cache_read_input_tokens == 3000   # 합이 원본과 같다
+
+
+def test_F5_캐시를_보고하지_않는_엔드포인트에서는_input_tokens_가_그대로다(mock_llm):
+    mock_llm.install(lambda req: _chat_response("ok", usage={
+        "prompt_tokens": 3000, "completion_tokens": 100}))
+    u = llm.client.messages.create(messages=[{"role": "user", "content": "q"}]).usage
+
+    assert u.input_tokens == 3000 and u.cache_read_input_tokens == 0
