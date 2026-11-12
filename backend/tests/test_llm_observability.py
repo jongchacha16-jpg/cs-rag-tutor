@@ -221,3 +221,92 @@ def test_스팬_생성이_터져도_LLM_호출은_성공한다(mock_llm, monkeyp
     mock_llm.install(lambda req: _chat_response("4"))
 
     assert llm.client.messages.create(messages=[{"role": "user", "content": "q"}]).content[0].text == "4"
+
+
+# ---------------------------------------------------------------- 리뷰 2차 반영분
+
+class HostileSpan(FakeSpan):
+    """update/end 가 터지는 스팬 — 관측이 앱을 깨뜨리지 않는지 확인한다."""
+
+    def update(self, **kw):
+        raise RuntimeError("직렬화 실패")
+
+    def end(self, **_):
+        raise RuntimeError("익스포터 오류")
+
+
+class HostileClient(FakeClient):
+    def start_observation(self, *, name, as_type="span", **kw):
+        sp = HostileSpan(name, {"as_type": as_type, **kw})
+        self.spans.append(sp)
+        return sp
+
+
+def test_F1_스팬_update_end_가_터져도_동기_호출은_성공한다(mock_llm, monkeypatch):
+    monkeypatch.setattr(obs, "client", lambda: HostileClient())
+    mock_llm.install(lambda req: _chat_response("4", usage={"prompt_tokens": 9, "completion_tokens": 1}))
+
+    m = llm.client.messages.create(messages=[{"role": "user", "content": "q"}])
+    assert m.content[0].text == "4"
+
+
+async def test_F2_스팬_update_end_가_터져도_스트리밍이_정상_종료된다(mock_llm, monkeypatch):
+    """터지면 __aexit__ 를 뚫고 나가 chain.py 의 대화 저장·쿼터 증가를 건너뛴다."""
+    monkeypatch.setattr(obs, "client", lambda: HostileClient())
+    mock_llm.install(lambda req: httpx.Response(200, content=_stream(with_usage=True)))
+
+    got = []
+    async with llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}]) as st:
+        async for d in st.text_stream:
+            got.append(d)
+        fin = await st.get_final_message()
+
+    assert got == ["퀵", "정렬"]                 # 스트림 정상
+    assert fin.usage.output_tokens == 33         # 이후 코드(쿼터 증가 등)가 실행될 수 있다
+
+
+def test_F3_shutdown_이_초기화_래치를_되돌린다(monkeypatch):
+    """되돌리지 않으면 종료 후 시작된 스팬이 정리된 클라이언트에 붙어 유실된다."""
+    monkeypatch.setattr(obs, "_client", object())
+    monkeypatch.setattr(obs, "_initialized", True)
+
+    obs.shutdown()
+
+    assert obs._initialized is False and obs._client is None
+
+
+def test_F3_client_는_한_번만_만들어_재사용한다(monkeypatch):
+    calls = []
+    monkeypatch.setattr(obs, "_client", None)
+    monkeypatch.setattr(obs, "_initialized", False)
+    monkeypatch.setattr(obs, "_build_client", lambda: calls.append(1) or "C")
+
+    assert obs.client() == "C" and obs.client() == "C"
+    assert len(calls) == 1
+
+
+async def test_F5_소비자_중도_이탈은_경고가_아니라_metadata_로_표시된다(mock_llm, lf):
+    """흔한 사용자 이탈을 WARNING 으로 올리면 진짜 G2 신호가 잡음에 묻힌다."""
+    mock_llm.install(lambda req: httpx.Response(200, content=_stream(with_usage=True)))
+
+    async with llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}]) as st:
+        async for _ in st.text_stream:
+            break
+
+    m = lf.spans[0].merged
+    assert "level" not in m                            # 경고 아님
+    assert m["metadata"]["stream_aborted"] is True
+
+
+async def test_F5_끝까지_읽었는데_usage_가_없으면_WARNING_이다(mock_llm, lf):
+    """이쪽이 진짜 G2 실패 모드다 — include_usage 를 무시하는 엔드포인트."""
+    mock_llm.install(lambda req: httpx.Response(200, content=_stream(with_usage=False)))
+
+    async with llm.aclient.messages.stream(messages=[{"role": "user", "content": "q"}]) as st:
+        async for _ in st.text_stream:
+            pass
+
+    m = lf.spans[0].merged
+    assert m["level"] == "WARNING"
+    assert "include_usage" in m["status_message"]
+    assert "stream_aborted" not in m.get("metadata", {})

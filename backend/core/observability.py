@@ -8,6 +8,7 @@
   2. 호출부가 `if langfuse:` 로 분기하지 않는다. 꺼져 있으면 NULL_SPAN 이 조용히 받는다.
 """
 import logging
+import threading
 from typing import Any
 
 from core.config import settings
@@ -16,6 +17,9 @@ logger = logging.getLogger(__name__)
 
 _client = None
 _initialized = False
+# 동기 경로는 FastAPI 스레드풀에서 돌아 첫 요청들이 동시에 들어올 수 있다.
+# 래치를 먼저 세우면 생성 중인 클라이언트를 None 으로 보고 트레이스를 흘린다.
+_init_lock = threading.Lock()
 
 
 def client():
@@ -23,8 +27,15 @@ def client():
     global _client, _initialized
     if _initialized:
         return _client
-    _initialized = True
+    with _init_lock:
+        if _initialized:            # 락 대기 중 다른 스레드가 끝냈을 수 있다
+            return _client
+        _client = _build_client()
+        _initialized = True         # 생성이 끝난 뒤에 래치를 세운다
+        return _client
 
+
+def _build_client():
     pk, sk, url = (settings.langfuse_public_key,
                    settings.langfuse_secret_key,
                    settings.langfuse_base_url)
@@ -37,11 +48,10 @@ def client():
         return None
     try:
         from langfuse import Langfuse
-        _client = Langfuse(public_key=pk, secret_key=sk, base_url=url)
+        return Langfuse(public_key=pk, secret_key=sk, base_url=url)
     except Exception as e:  # 패키지 부재·인증 설정 오류 등
         logger.warning("Langfuse 초기화 실패 — 계측 없이 계속합니다: %s", e)
-        _client = None
-    return _client
+        return None
 
 
 class _NullSpan:
@@ -73,6 +83,28 @@ def start_observation(name: str, as_type: str = "span", **kw):
         return NULL_SPAN
 
 
+def safe_update(span, **kw) -> None:
+    """스팬 속성 갱신. 실패해도 호출부로 예외를 올리지 않는다.
+
+    `start_observation` 만 감싸는 것으로는 부족하다. 직렬화 실패, 익스포터 오류,
+    `shutdown()` 이후 호출 등으로 `update()` 자체가 터질 수 있고, 그러면 **이미 성공한**
+    LLM 응답이 요청 실패로 바뀐다. 스트리밍 경로에서는 `__aexit__` 를 뚫고 나가
+    `chain.py` 의 대화 저장·쿼터 증가까지 건너뛰게 만든다.
+    """
+    try:
+        span.update(**kw)
+    except Exception as e:
+        logger.warning("Langfuse 스팬 갱신 실패 — 무시합니다: %s", e)
+
+
+def safe_end(span) -> None:
+    """스팬 종료. 실패해도 호출부로 예외를 올리지 않는다."""
+    try:
+        span.end()
+    except Exception as e:
+        logger.warning("Langfuse 스팬 종료 실패 — 무시합니다: %s", e)
+
+
 def flush() -> None:
     """전송 대기 중인 이벤트를 밀어낸다. 짧게 끝나는 스크립트·서버 종료 시 필요하다."""
     c = client()
@@ -85,14 +117,20 @@ def flush() -> None:
 
 
 def shutdown() -> None:
-    """전송을 밀어내고 클라이언트를 정리한다. 서버·스크립트 종료 시 호출한다."""
+    """전송을 밀어내고 클라이언트를 정리한다. 서버·스크립트 종료 시 호출한다.
+
+    래치를 되돌린다. 그러지 않으면 종료 후 시작된 스팬(진행 중 요청, 백그라운드 작업,
+    같은 프로세스에서 두 번째 lifespan)이 정리된 클라이언트에 붙어 조용히 유실된다.
+    """
+    global _client, _initialized
     c = client()
-    if c is None:
-        return
-    try:
-        c.shutdown()
-    except Exception as e:
-        logger.warning("Langfuse shutdown 실패: %s", e)
+    if c is not None:
+        try:
+            c.shutdown()
+        except Exception as e:
+            logger.warning("Langfuse shutdown 실패: %s", e)
+    with _init_lock:
+        _client, _initialized = None, False
 
 
 def usage_details(usage) -> dict:

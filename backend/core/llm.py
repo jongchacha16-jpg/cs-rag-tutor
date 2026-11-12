@@ -96,14 +96,15 @@ class _Messages:
             r.raise_for_status()
             d = r.json()
             msg = _Message(d["choices"][0]["message"]["content"] or "", d.get("usage"))
-            span.update(output=msg.content[0].text, usage_details=obs.usage_details(msg.usage))
+            obs.safe_update(span, output=msg.content[0].text,
+                            usage_details=obs.usage_details(msg.usage))
             return msg
         except BaseException as e:
-            span.update(level="ERROR", status_message=f"{type(e).__name__}: {e}")
+            obs.safe_update(span, level="ERROR", status_message=f"{type(e).__name__}: {e}")
             raise
         finally:
             # 성공·실패·취소 어느 경로로도 스팬을 닫는다 (게이트 G4)
-            span.end()
+            obs.safe_end(span)
 
 
 class _AsyncStream:
@@ -112,6 +113,7 @@ class _AsyncStream:
         self._usage: dict | None = None
         self._text = ""
         self._span = obs.NULL_SPAN
+        self._completed = False          # 스트림을 끝까지 읽었는가 (중단과 구분)
         self._started_at: datetime | None = None
         self._first_token_at: datetime | None = None
 
@@ -173,12 +175,17 @@ class _AsyncStream:
         if exc and exc[0] is not None:
             kw["level"] = "ERROR"
             kw["status_message"] = f"{exc[0].__name__}: {exc[1]}"
-        elif self._usage is None:
-            # G2 실패 모드를 스팬에 드러낸다. 조용한 0 은 디버깅을 불가능하게 만든다.
+        elif self._usage is None and self._completed:
+            # 끝까지 읽었는데 usage 가 없다 = 엔드포인트가 include_usage 를 무시했다.
+            # G2 실패 모드다. 조용한 0 은 디버깅을 불가능하게 만들므로 스팬에 드러낸다.
             kw["level"] = "WARNING"
-            kw["status_message"] = "usage 청크 미수신 — 토큰 집계 불가 (스트림 중단 또는 include_usage 미지원)"
-        self._span.update(**kw)
-        self._span.end()
+            kw["status_message"] = "usage 청크 미수신 — include_usage 미지원으로 토큰 집계 불가"
+        elif self._usage is None:
+            # 소비자가 먼저 끊은 경우. 흔한 일(사용자 이탈)이므로 경고로 올리지 않는다 —
+            # 올리면 진짜 G2 신호가 잡음에 묻힌다.
+            kw.setdefault("metadata", {})["stream_aborted"] = True
+        obs.safe_update(self._span, **kw)
+        obs.safe_end(self._span)
 
     @property
     def text_stream(self):
@@ -201,6 +208,8 @@ class _AsyncStream:
                         self._first_token_at = datetime.now(timezone.utc)
                     self._text += delta
                     yield delta
+        # 소비자가 중간에 끊으면 yield 지점에서 GeneratorExit 가 올라와 여기에 닿지 않는다.
+        self._completed = True
 
     async def get_final_message(self) -> _Message:
         return _Message(self._text, self._usage)
