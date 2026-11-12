@@ -14,6 +14,11 @@ class Settings(BaseSettings):
     # (구) Anthropic — core/anthropic.py 하위 호환용
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-fable-5-1"
+    # Langfuse 관측 (Cloud Hobby). 키가 비면 계측 전체가 no-op 이 된다.
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+
     embed_provider: str = "voyage"  # voyage | local
     voyage_api_key: str = ""
     database_url: str
