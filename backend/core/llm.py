@@ -15,7 +15,11 @@ _BASE = settings.llm_base_url.rstrip("/")
 
 
 def cached_system(text: str) -> str:
-    """Anthropic 프롬프트 캐싱 블록 호환용 — OpenAI 호환 API에는 없으므로 원문 그대로."""
+    """Anthropic 프롬프트 캐싱 블록 호환용 — 원문 그대로 반환한다.
+
+    OpenAI 는 캐싱을 자동 적용하므로 cache_control 블록이 필요 없다.
+    적중량은 usage.cache_read_input_tokens 로 확인한다.
+    """
     return text
 
 
@@ -27,7 +31,7 @@ def _to_openai(system, messages: list[dict], model: str, max_tokens: int, stream
     if isinstance(system, list):  # anthropic 캐시 블록 형식([{"type":"text","text":...}]) 호환
         system = "".join(b.get("text", "") for b in system)
     msgs = ([{"role": "system", "content": system}] if system else []) + messages
-    body = {"model": model, "messages": msgs, "max_tokens": max_tokens}
+    body = {"model": model, "messages": msgs, settings.llm_max_tokens_param: max_tokens}
     if stream:
         body["stream"] = True
         body["stream_options"] = {"include_usage": True}
@@ -39,7 +43,13 @@ class _Usage:
         u = u or {}
         self.input_tokens = u.get("prompt_tokens", 0)
         self.output_tokens = u.get("completion_tokens", 0)
-        self.cache_read_input_tokens = 0  # 프롬프트 캐싱 미지원
+        # OpenAI 는 프롬프트 캐싱을 자동 적용하고 적중량을 prompt_tokens_details 로 보고한다.
+        # 캐싱을 보고하지 않는 호환 엔드포인트에서는 0 이 된다.
+        pd = u.get("prompt_tokens_details") or {}
+        self.cache_read_input_tokens = pd.get("cached_tokens", 0)
+        self.cache_write_tokens = pd.get("cache_write_tokens", 0)
+        cd = u.get("completion_tokens_details") or {}
+        self.reasoning_tokens = cd.get("reasoning_tokens", 0)
 
 
 class _TextBlock:
