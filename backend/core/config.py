@@ -6,11 +6,11 @@ class Settings(BaseSettings):
 
     # LLM (OpenAI 호환 규격). LLM_BASE_URL 교체로 Gemini/Groq/OpenRouter 전환 가능
     llm_api_key: str = ""
-    llm_model: str = "gpt-4o-mini"
+    llm_model: str = "gpt-4.1-mini"
     llm_base_url: str = "https://api.openai.com/v1"
     # 출력 토큰 상한 파라미터 이름. 신형 OpenAI 모델은 max_completion_tokens 를 요구하고
     # 구형/호환 엔드포인트(Gemini compat, Groq 등)는 max_tokens 를 받는다.
-    llm_max_tokens_param: str = "max_completion_tokens"
+    llm_max_tokens_param: str = "max_tokens"
     # (구) Anthropic — core/anthropic.py 하위 호환용
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-fable-5-1"
