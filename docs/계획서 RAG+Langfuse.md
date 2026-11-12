@@ -105,14 +105,39 @@ Langfuse Python SDK는 메이저 버전 간에 표면이 바뀌었다(데코레�
 
 설치된 패키지의 실제 심볼을 읽고 나서 trace/generation API를 쓴다.
 
-### D3. Langfuse 호스팅 — 셀프호스트 우선, 클라우드 무료 티어 대안
+### D3. Langfuse 호스팅 — **Langfuse Cloud 무료(Hobby) 확정**
 
-| | 장점 | 단점 |
-|---|---|---|
-| **셀프호스트** (docker compose) | 키 발급 불필요, 데이터 로컬, 이미 Docker 쓰는 구성 | 컨테이너 추가(web+worker+postgres+clickhouse+redis+minio), 메모리 부담 |
-| **Langfuse Cloud 무료** | 즉시 시작, 구성 0 | 키 3종 발급, 트레이스가 외부로 나감 |
+2026-11-12 결정. 셀프호스트는 컨테이너가 6개(web, worker, postgres, clickhouse, redis, minio) 더 필요하고 이미 pgvector 2개를 돌리는 로컬 환경에 ClickHouse 부담이 크다. 나중에 옮기려면 `LANGFUSE_BASE_URL` 한 줄 교체로 끝난다(C4b — 코드는 host-agnostic).
 
-구현 시점에 결정. 셀프호스트를 고르면 기존 두 `docker-compose.yml`과 포트가 겹치지 않게 별도 compose 파일로 분리한다.
+필요한 환경변수 3개 (키 2개는 Project Settings → API Keys 에서 발급, 세 번째는 가입 리전):
+
+```bash
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_BASE_URL=https://us.cloud.langfuse.com   # Hobby 는 US 또는 EU
+```
+
+**변수명**: 현행 공식 이름은 `LANGFUSE_BASE_URL` 이다. SDK가 `LANGFUSE_BASE_URL or LANGFUSE_HOST` 순으로 읽어 구 이름도 동작하지만 새 이름을 쓴다.
+
+**Hobby 플랜 한도** (공식 pricing 기준):
+
+| 항목 | 값 |
+|---|---|
+| 포함 사용량 | 월 **50,000 units** |
+| unit 정의 | trace / observation / score **각각 1 unit** |
+| 데이터 열람 | **30일** (삭제가 아니라 조회 범위 제한) |
+| 사용자 | 2명 · 전송 1,000 req/min |
+
+**→ 인덱싱 계측 방침 (중요).** unit이 observation 단위로 계산되는데 cs-tutor 인덱싱은 청크가 1만~3만 개다. **청크당 스팬을 만들면 그것만으로 월 한도를 소진한다.** 따라서:
+
+- 청크 단위 스팬을 만들지 않는다
+- **임베딩 배치 단위**(`embedder.py` 가 100개씩 호출) 또는 **문서 단위**로 묶는다
+- 과목당 1 span + 집계 속성(문서 수·청크 수·토큰·소요시간)
+- 세밀한 수치는 Langfuse가 아니라 `docs/운영기록.md` 에 누적한다
+
+**30일 열람 제한의 함의**: 트레이스는 30일 뒤 조회할 수 없다. 따라서 **저장소에 커밋하는 `docs/운영기록.md` 가 유일한 영속 기록**이다 — 실행마다 날짜·작업·토큰·추정비용·소요시간을 남긴다.
+
+`/rag/chat` 은 요청당 트레이스 1 + 스팬 수 개 수준이라 한도에 여유가 있다. 한도 압박은 인덱싱 한 곳뿐이다.
 
 ### D4. 임베딩 provider — **Voyage voyage-3 확정**
 
