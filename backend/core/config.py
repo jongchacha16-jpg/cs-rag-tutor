@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     wiki_user_agent: str = ("cs-rag-tutor/0.1 "
                             "(https://github.com/jongchacha16-jpg/cs-rag-tutor) httpx")
     wiki_concurrency: int = 4
+    # 요청 간 최소 간격(초). Wikimedia 는 익명 클라이언트에 낮은 한도를 적용하고
+    # 초과하면 429 를 돌려준다. 0.5 → 초당 2회.
+    wiki_min_interval: float = 0.5
+    wiki_max_retries: int = 4
+    # 후보가 limit 보다 많을 때의 표본 추출 시드. 고정값이라 결과가 재현된다.
+    wiki_sample_seed: int = 0
 
     # 튜터 원가 통제
     free_daily_quota: int = 5
