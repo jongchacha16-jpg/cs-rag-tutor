@@ -7,14 +7,21 @@
   1. 관측은 절대 앱을 깨뜨리지 않는다. 초기화·스팬 생성 실패는 경고만 남기고 계속 간다.
   2. 호출부가 `if langfuse:` 로 분기하지 않는다. 꺼져 있으면 NULL_SPAN 이 조용히 받는다.
 """
+import asyncio
 import contextlib
 import logging
+import os
 import threading
 from typing import Any
 
 from core.config import settings
 
 logger = logging.getLogger(__name__)
+
+try:                     # 3.8+ 표준, 구버전 호환용 폴백
+    _CANCELLED = asyncio.CancelledError
+except AttributeError:   # pragma: no cover
+    _CANCELLED = GeneratorExit
 
 _client = None
 _initialized = False
@@ -47,9 +54,13 @@ def _build_client():
             "Langfuse 키가 설정됐으나 LANGFUSE_BASE_URL 이 비어 있어 계측을 끕니다. "
             "키는 리전에 묶여 있으므로 호스트를 함께 지정해야 합니다.")
         return None
+    # 서비스 이름은 OTEL 리소스 속성이라 생성자 인자가 아니다. SDK 가 TracerProvider 를
+    # 만들기 전에 환경변수로 넣어야 한다. 넣지 않으면 unknown_service:python 으로 찍힌다.
+    os.environ.setdefault("OTEL_SERVICE_NAME", settings.langfuse_service_name)
     try:
         from langfuse import Langfuse
-        return Langfuse(public_key=pk, secret_key=sk, base_url=url)
+        return Langfuse(public_key=pk, secret_key=sk, base_url=url,
+                        environment=settings.langfuse_environment)
     except Exception as e:  # 패키지 부재·인증 설정 오류 등
         logger.warning("Langfuse 초기화 실패 — 계측 없이 계속합니다: %s", e)
         return None
@@ -106,6 +117,11 @@ def observe(name: str, as_type: str = "span", **kw):
             cm, span = None, NULL_SPAN
     try:
         yield span
+    except (GeneratorExit, _CANCELLED):
+        # 소비자 이탈·취소는 오류가 아니다. ERROR 로 찍으면 모든 중도 이탈이
+        # 대시보드를 채워 진짜 오류 신호가 묻힌다 (llm.py 의 stream_aborted 와 같은 판단).
+        safe_update(span, metadata={"aborted": True})
+        raise
     except BaseException as e:
         safe_update(span, level="ERROR", status_message=f"{type(e).__name__}: {e}")
         raise
@@ -119,18 +135,31 @@ def observe(name: str, as_type: str = "span", **kw):
 
 @contextlib.contextmanager
 def trace_attributes(**kw):
-    """`user_id`/`session_id`/`tags` 등을 트레이스 전체에 전파한다. 실패해도 무해하다."""
+    """`user_id`/`session_id`/`tags` 등을 트레이스 전체에 전파한다. 실패해도 무해하다.
+
+    **yield 는 정확히 하나만 도달해야 한다.** `@contextmanager` 는 본문 예외를 yield
+    지점으로 던져 넣는데, 그걸 `except` 로 잡고 다시 yield 하면
+    `RuntimeError: generator didn't stop after throw()` 가 발생해 **실제 예외를 덮는다.**
+    그래서 진입(import·__enter__)만 감싸고 본문은 단일 yield 로 둔다.
+    """
     c = client()
-    if c is None or not kw:
-        yield
-        return
+    cm = None
+    if c is not None and kw:
+        try:
+            from langfuse import propagate_attributes
+            cm = propagate_attributes(**kw)
+            cm.__enter__()
+        except Exception as e:
+            logger.warning("Langfuse 속성 전파 실패 — 무시합니다: %s", e)
+            cm = None
     try:
-        from langfuse import propagate_attributes
-        with propagate_attributes(**kw):
-            yield
-    except Exception as e:
-        logger.warning("Langfuse 속성 전파 실패 — 무시합니다: %s", e)
         yield
+    finally:
+        if cm is not None:
+            try:
+                cm.__exit__(None, None, None)
+            except Exception as e:
+                logger.warning("Langfuse 속성 전파 정리 실패 — 무시합니다: %s", e)
 
 
 def safe_update(span, **kw) -> None:
@@ -173,7 +202,9 @@ def shutdown() -> None:
     같은 프로세스에서 두 번째 lifespan)이 정리된 클라이언트에 붙어 조용히 유실된다.
     """
     global _client, _initialized
-    c = client()
+    if not _initialized:
+        return      # 한 번도 만들지 않았다면 만들지 않고 끝낸다
+    c = _client
     if c is not None:
         try:
             c.shutdown()
@@ -184,13 +215,32 @@ def shutdown() -> None:
 
 
 def usage_details(usage) -> dict:
-    """`_Usage` → Langfuse `usage_details`.
+    """`_Usage` → Langfuse `usage_details`. **과금되는 항목만** 담는다.
 
-    `input` 은 캐시 적중분을 제외한 값이다(`core/llm.py` 의 `_Usage` 참조).
-    0 인 항목은 보내지 않아 UI 를 어지럽히지 않는다.
+    `input` 은 캐시 적중분을 제외한 값이고 `cache_read_input_tokens` 가 그 몫을 받는다
+    (`core/llm.py` 의 `_Usage` 참조). 둘의 합이 원본 `prompt_tokens` 다.
+
+    `reasoning_tokens` 는 넣지 않는다 — OpenAI 의 `completion_tokens` 에 **이미 포함**돼
+    있어 따로 넣으면 이중 계산이 된다. 그렇다고 `output` 에서 빼서도 안 된다:
+    실측(2026-11-13)에서 `reasoning_tokens` 키는 가격표에 매칭되지 않아, 빼면 그만큼
+    **비용이 과소 계상**된다(500→200 으로 바꾸자 $0.00084 → $0.00036). 가시성은
+    `usage_metadata()` 가 맡는다.
     """
     d = {"input": usage.input_tokens, "output": usage.output_tokens}
-    for key in ("cache_read_input_tokens", "cache_write_tokens", "reasoning_tokens"):
+    v = getattr(usage, "cache_read_input_tokens", 0)
+    if v:
+        d["cache_read_input_tokens"] = v
+    return d
+
+
+def usage_metadata(usage) -> dict:
+    """과금 대상이 아니거나 모델에 따라 없는 토큰 항목. `usage_details` 와 분리한다.
+
+    `cache_write_tokens` 는 모델 의존이다 — `gpt-4.1-mini` 응답에는 없고
+    `gpt-5.6-luna` 에는 있다. 있을 때만 남긴다.
+    """
+    d = {}
+    for key in ("reasoning_tokens", "cache_write_tokens"):
         v = getattr(usage, key, 0)
         if v:
             d[key] = v

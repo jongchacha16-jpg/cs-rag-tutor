@@ -189,8 +189,10 @@ async def test_루트_체인_스팬에_수준_티어_쿼터가_메타로_붙는�
     await gen.aclose()
 
     assert first["event"] == "notice"
-    m = lf.by_name("rag.chat").merged["metadata"]
-    assert m == {"level": "advanced", "tier": "paid", "daily_used": 2, "quota": 5}
+    # aclose() 가 GeneratorExit 를 던져 뒤에 metadata={"aborted": True} 갱신이 하나 더
+    # 붙는다. merged 는 마지막 값으로 덮으므로 해당 갱신을 직접 찾는다.
+    metas = [u["metadata"] for u in lf.by_name("rag.chat").updates if "metadata" in u]
+    assert {"level": "advanced", "tier": "paid", "daily_used": 2, "quota": 5} in metas
 
 
 async def test_소비자가_중간에_끊어도_루트_스팬이_닫힌다(lf, monkeypatch):

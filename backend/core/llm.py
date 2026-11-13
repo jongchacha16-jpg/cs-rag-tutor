@@ -97,7 +97,8 @@ class _Messages:
             d = r.json()
             msg = _Message(d["choices"][0]["message"]["content"] or "", d.get("usage"))
             obs.safe_update(span, output=msg.content[0].text,
-                            usage_details=obs.usage_details(msg.usage))
+                            usage_details=obs.usage_details(msg.usage),
+                            metadata=obs.usage_metadata(msg.usage) or None)
             return msg
         except BaseException as e:
             obs.safe_update(span, level="ERROR", status_message=f"{type(e).__name__}: {e}")
@@ -163,6 +164,9 @@ class _AsyncStream:
     def _end_span(self, exc) -> None:
         usage = _Usage(self._usage)
         kw: dict = {"output": self._text, "usage_details": obs.usage_details(usage)}
+        extra = obs.usage_metadata(usage)
+        if extra:
+            kw["metadata"] = extra
         if self._first_token_at is not None:
             # completion_start_time 은 넘기지만 Langfuse v2 읽기에서 되읽히지 않는 것을
             # 확인했다(2026-11-12). 검증되지 않은 필드에 의존하지 않도록 직접 계산한

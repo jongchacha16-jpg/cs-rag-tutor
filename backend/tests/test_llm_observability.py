@@ -128,9 +128,11 @@ def test_동기_호출이_generation_스팬을_정확히_하나_남긴다(mock_l
 
     m = sp.merged
     assert m["output"] == "4"
-    # input 은 캐시 적중분 제외(33-12), 0 인 항목은 보내지 않는다
-    assert m["usage_details"] == {"input": 21, "output": 7,
-                                 "cache_read_input_tokens": 12, "reasoning_tokens": 5}
+    # usage_details 에는 '과금되는' 항목만 담는다.
+    # input 은 캐시 적중분 제외(33-12), reasoning 은 completion_tokens 에 이미 포함돼 있어
+    # 넣으면 이중 계산이고 빼면 과소 계상이므로 metadata 로 보낸다 (리뷰 F3).
+    assert m["usage_details"] == {"input": 21, "output": 7, "cache_read_input_tokens": 12}
+    assert m["metadata"] == {"reasoning_tokens": 5}
 
 
 def test_동기_호출이_실패해도_스팬은_닫히고_ERROR_로_표시된다(mock_llm, lf):
@@ -326,3 +328,86 @@ async def test_F5_끝까지_읽었는데_usage_가_없으면_WARNING_이다(mock
     assert m["level"] == "WARNING"
     assert "include_usage" in m["status_message"]
     assert "stream_aborted" not in m.get("metadata", {})
+
+
+# ---------------------------------------------------------------- 리뷰 3차 반영분
+
+def test_F1_trace_attributes_가_본문_예외를_덮지_않는다(monkeypatch):
+    """@contextmanager 에 yield 가 둘이면 RuntimeError 로 실제 예외가 가려진다."""
+    import langfuse
+
+    @contextlib.contextmanager
+    def fake_propagate(**kw):
+        yield
+
+    monkeypatch.setattr(obs, "client", lambda: FakeClient())
+    monkeypatch.setattr(langfuse, "propagate_attributes", fake_propagate)
+
+    with pytest.raises(ValueError, match="실제 LLM 오류"):
+        with obs.trace_attributes(user_id="u1"):
+            raise ValueError("실제 LLM 오류")
+
+
+def test_F1_속성_전파_진입이_실패해도_본문은_실행된다(monkeypatch):
+    import langfuse
+
+    def boom(**kw):
+        raise RuntimeError("langfuse 장애")
+
+    monkeypatch.setattr(obs, "client", lambda: FakeClient())
+    monkeypatch.setattr(langfuse, "propagate_attributes", boom)
+
+    ran = []
+    with obs.trace_attributes(user_id="u1"):
+        ran.append(True)
+    assert ran == [True]
+
+
+def test_F2_소비자_이탈은_ERROR_가_아니라_aborted_로_표시된다(monkeypatch):
+    """모든 중도 이탈이 ERROR 로 찍히면 진짜 오류 신호가 묻힌다."""
+    fake = FakeClient()
+    monkeypatch.setattr(obs, "client", lambda: fake)
+
+    def gen():
+        with obs.observe("x", as_type="chain"):
+            yield 1
+            yield 2
+
+    g = gen()
+    next(g)
+    g.close()                       # GeneratorExit
+
+    m = fake.by_name("x").merged
+    assert "level" not in m
+    assert m["metadata"] == {"aborted": True}
+
+
+def test_F2_일반_예외는_여전히_ERROR_로_찍힌다(monkeypatch):
+    fake = FakeClient()
+    monkeypatch.setattr(obs, "client", lambda: fake)
+
+    with pytest.raises(ValueError):
+        with obs.observe("y", as_type="chain"):
+            raise ValueError("진짜 오류")
+
+    assert fake.by_name("y").merged["level"] == "ERROR"
+
+
+def test_F3_usage_details_는_과금_항목만_담고_나머지는_metadata_로():
+    class U:
+        input_tokens, output_tokens = 100, 500
+        cache_read_input_tokens, cache_write_tokens, reasoning_tokens = 20, 7, 300
+
+    assert obs.usage_details(U()) == {"input": 100, "output": 500,
+                                      "cache_read_input_tokens": 20}
+    assert obs.usage_metadata(U()) == {"reasoning_tokens": 300, "cache_write_tokens": 7}
+
+
+def test_F5_shutdown_은_만들지_않은_클라이언트를_새로_만들지_않는다(monkeypatch):
+    built = []
+    monkeypatch.setattr(obs, "_client", None)
+    monkeypatch.setattr(obs, "_initialized", False)
+    monkeypatch.setattr(obs, "_build_client", lambda: built.append(1) or "C")
+
+    obs.shutdown()
+    assert built == []

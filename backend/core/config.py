@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     # 리전별 호스트. 키는 리전에 묶여 있으므로 기본값을 두지 않는다 —
     # 키만 설정하고 호스트를 빼면 다른 리전으로 가서 인증이 실패한다.
     langfuse_base_url: str = ""
+    langfuse_service_name: str = "cs-rag-tutor-backend"
+    langfuse_environment: str = "local"
 
     embed_provider: str = "voyage"  # voyage | local
     voyage_api_key: str = ""
