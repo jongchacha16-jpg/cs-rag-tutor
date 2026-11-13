@@ -103,18 +103,22 @@ def test_검색이_retriever_스팬에_융합_전_후보를_각각_남긴다(lf,
     db = FakeDB(vec_rows=[_row(11, 0.71), _row(7, 0.55)],
                 fts_rows=[_row(7, 0.9), _row(42, 0.4)])
 
-    hits = hybrid.search(db, "퀵정렬", "algorithms", k=3)
+    # 두 다리를 모두 태우려면 라틴 용어가 있어야 한다 — 없으면 FTS 를 건너뛴다(G6)
+    q = "퀵정렬(quicksort)"
+    hits = hybrid.search(db, q, "algorithms", k=3)
 
     assert [h["id"] for h in hits] == [7, 11, 42]      # RRF: 양쪽에 걸린 7 이 1위
     sp = lf.by_name("hybrid.search")
     assert sp.attrs["as_type"] == "retriever"
-    assert sp.attrs["input"] == {"query": "퀵정렬", "subject": "algorithms", "k": 3}
+    assert sp.attrs["input"] == {"query": q, "subject": "algorithms", "k": 3}
     assert sp.ends == 1
 
     m = sp.merged["metadata"]
     # 융합 후에는 어느 쪽이 기여했는지 복원할 수 없다 — 그래서 각각 남긴다
     assert m["vector_candidate_ids"] == [11, 7]
     assert m["fts_candidate_ids"] == [7, 42]
+    assert m["fts_query"] == "quicksort"          # 라틴 용어만 뽑아 OR 로 묶는다
+    assert m["fts_skipped_no_latin"] is False
     assert m["max_sim"] == 0.71
     assert m["min_similarity"] == settings.min_similarity
     assert m["below_threshold"] is False
@@ -265,3 +269,51 @@ def test_provider_에_허용되지_않은_값은_설정_단계에서_막힌다()
 
     with pytest.raises(pydantic.ValidationError):
         Settings(database_url="postgresql://x/y", embed_provider="voyageai")
+
+
+# ---------------------------------------------------------------- 어휘 검색 쿼리 (G6)
+
+@pytest.mark.parametrize("question,expected", [
+    # 한국어 + 괄호 영문 — CS 학습자가 실제로 쓰는 형태
+    ("위상 정렬(topological sorting)은 어떤 문제에 쓰이나요?", "topological | sorting"),
+    ("B-tree와 B+tree의 차이는?", "b-tree | tree"),
+    # 순수 한국어 — 영문 코퍼스에서 어휘 검색이 원리적으로 불가능하다
+    ("해시 테이블의 충돌 해결 방법을 알려줘", ""),
+    ("퀵정렬의 평균 시간복잡도는?", ""),
+    # 중복 제거 + 순서 유지
+    ("merge sort vs merge sort", "merge | sort | vs"),
+])
+def test_fts_query_는_라틴_용어만_OR_로_묶는다(question, expected):
+    """plainto_tsquery 는 모든 토큰을 AND 로 묶어 0건이 된다 (G6).
+    한국어 토큰은 영문 코퍼스에 없으므로 AND 전체가 실패한다."""
+    from services.retrieval.hybrid import fts_query
+    assert fts_query(question) == expected
+
+
+def test_라틴_용어가_없으면_FTS_를_건너뛰고_벡터만_쓴다(lf, monkeypatch):
+    """결과를 조용히 비우는 대신 스팬에 이유를 남긴다."""
+    from services.retrieval import hybrid
+
+    monkeypatch.setattr(hybrid, "embed", lambda t, input_type=None: [[0.0] * 1024])
+    executed = []
+
+    class DB:
+        def execute(self, sql, params):
+            executed.append(params.get("q"))
+            class R:
+                def mappings(self): return self
+                def all(self): return []
+            return R()
+
+    hybrid.search(DB(), "해시 테이블의 충돌 해결 방법", "algorithms", k=3)
+
+    assert len(executed) == 1          # 벡터 쿼리만 실행된다 (FTS 는 아예 안 돈다)
+    m = lf.by_name("hybrid.search").merged["metadata"]
+    assert m["fts_skipped_no_latin"] is True
+    assert m["fts_query"] == ""
+
+
+def test_용어_수는_상한으로_제한된다():
+    from services.retrieval.hybrid import fts_query, _MAX_TERMS
+    q = " ".join(f"term{i}" for i in range(30))
+    assert len(fts_query(q).split(" | ")) == _MAX_TERMS

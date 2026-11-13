@@ -20,9 +20,14 @@ def init_db():
         conn.execute(text(
             "CREATE INDEX IF NOT EXISTS chunks_embedding_hnsw ON chunks "
             "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)"))
+        # 전문검색 인덱스는 'english' 설정을 쓴다. 코퍼스가 영문 위키피디아이므로
+        # 어간 추출(sorting→sort)과 불용어 제거(what/is/the)가 모두 이득이다.
+        # 'simple' 은 둘 다 하지 않아 어휘 검색이 사실상 무력했다 (게이트 G6).
+        # 이름을 바꿔 구 인덱스(simple)를 확실히 떨어내고 새로 만든다.
+        conn.execute(text("DROP INDEX IF EXISTS chunks_fts"))
         conn.execute(text(
-            "CREATE INDEX IF NOT EXISTS chunks_fts ON chunks "
-            "USING gin (to_tsvector('simple', content))"))
+            "CREATE INDEX IF NOT EXISTS chunks_fts_en ON chunks "
+            "USING gin (to_tsvector('english', content))"))
 
 
 def get_db():
