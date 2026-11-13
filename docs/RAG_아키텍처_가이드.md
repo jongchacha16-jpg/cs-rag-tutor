@@ -236,12 +236,199 @@ RAG를 구현하려면 잘게 쪼갠 문서 조각들과 그 문서의 '의미 �
 
 ---
 
-## 5. RAG 초보자를 위한 핵심 요약
+## 5. 프레임워크 없이 직접 구현한 RAG(Framework-free)의 장단점 분석
+
+보통 RAG 입문 예제들은 LangChain이나 LlamaIndex 같은 LLM 프레임워크를 사용합니다. 프레임워크를 쓰는 것을 **"만능 밀키트로 요리하는 것"**에 비유한다면, 이 프로젝트처럼 순수 Python과 SQL로 직접 구현하는 방식은 **"신선한 재료를 사서 직접 칼질하고 양념 비율을 맞춰 요리하는 것"**과 같습니다.
 
 > [!NOTE]
 > **이 프로젝트가 훌륭한 RAG 학습 교재인 이유**
-> 보통 RAG 입문 예제들은 LangChain이나 LlamaIndex 같은 무거운 프레임워크 뒤에 모든 동작을 숨겨두어 내부에서 어떤 SQL과 프롬프트가 오가는지 알기 어렵습니다. 반면 이 프로젝트는 **외부 체인 프레임워크 없이 순수 Python과 SQL만으로 약 500줄 안에 실전 프로덕션 RAG의 4대 핵심 기법**을 모두 투명하게 구현하고 있습니다:
+> 외부 체인 프레임워크 없이 순수 Python과 SQL만으로 약 500줄 안에 실전 프로덕션 RAG의 4대 핵심 기법을 모두 투명하게 구현하고 있습니다:
 > 1. **문맥을 보존하는 섹션 경계 기반 청킹** ([wiki_crawler.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/wiki_crawler.py#L44-L62))
 > 2. **의미 검색(pgvector HNSW) + 키워드 검색(Postgres FTS)을 결합한 하이브리드 검색과 RRF 랭킹** ([hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py#L23-L37))
 > 3. **유사도 임계값(`min_similarity`)을 통한 환각 방지 안전장치 및 번호 매기기 출처 인용** ([chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py#L34-L45))
 > 4. **학습자 수준별 동적 프롬프트 주입과 실시간 SSE 스트리밍** ([chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py#L37-L55))
+
+---
+
+### 5.1 프레임워크 없이 직접 구현했을 때의 장점 (Pros)
+
+#### ① 내부 동작이 100% 투명해서 디버깅이 쉽습니다 (No Black-box)
+* **프레임워크 사용 시**: 검색 결과가 이상하거나 LLM이 엉뚱한 답을 할 때, 프레임워크 내부 객체가 도대체 어떤 SQL을 날렸고 프롬프트를 어떻게 합쳤는지 찾으려면 라이브러리 소스 코드를 5~6단계나 파고들어야 합니다.
+* **현재 프로젝트**:
+  * 어떤 SQL로 검색하는지 궁금하면 [hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py#L7-L20)의 `VEC_SQL`, `FTS_SQL` 10줄만 보면 바로 알 수 있습니다.
+  * LLM에게 실제로 들어가는 문자열이 궁금하면 [chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py#L41)의 `f"[참고 자료]\n{format_context(hits)}\n\n[질문]\n{question}"` 한 줄에서 끝납니다.
+  * 문제가 생겼을 때 **어디를 고쳐야 할지 1분 안에 찾을 수 있습니다.**
+
+#### ② 내 서비스에 딱 맞는 세밀한 제어가 훨씬 쉽습니다
+프레임워크는 '표준적인 흐름'에는 편하지만, 조금만 우리 서비스만의 독특한 규칙을 넣으려 하면 오히려 프레임워크와 싸워야 합니다.
+* [chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py#L28-L63)의 흐름을 보면:
+  1. 무료 유저 일일 5회 한도 체크 → 초과 시 `error` 이벤트 전송 후 즉시 중단
+  2. 검색 결과의 최대 유사도가 `0.35` 미만이면 → `notice` 이벤트(*"유사도가 낮아 일반 지식 위주로 답합니다"*) 전송
+  3. 답변 생성 전에 → `sources` 이벤트(출처 목록) 먼저 전송
+  4. 글자 스트리밍(`token`) 완료 후 → DB 저장 및 `done` 이벤트(토큰 사용량) 전송
+* 이처럼 **하나의 SSE 스트림 안에서 여러 종류의 커스텀 이벤트를 원하는 순서대로 쏴주는 로직**은 프레임워크의 고정된 체인(Chain) 구조를 쓰면 구현하기가 꽤 까다롭지만, 순수 Python 제너레이터(`yield`)로 짜면 30줄 만에 깔끔하게 구현됩니다.
+
+#### ③ 가볍고 빠르며, 라이브러리 버전 충돌 지옥에서 자유롭습니다
+* 거대 프레임워크를 설치하면 수십 개의 하위 패키지가 딸려 오고, 버전이 바뀔 때마다 함수 이름이 바뀌거나 기존 코드가 깨지는 일(Breaking Changes)이 빈번합니다.
+* 반면 이 프로젝트의 [requirements.txt](file:///Users/chanjong/cs-rag-tutor/backend/requirements.txt)는 웹 서버(`fastapi`), DB(`sqlalchemy`, `pgvector`), HTTP 통신(`httpx`) 등 **절대 잘 변하지 않는 기본 라이브러리 10개 남짓**만 사용합니다. 서버 용량도 작고, 불필요한 중간 변환 오버헤드가 없어 실행 속도도 빠릅니다.
+
+#### ④ RAG의 밑바닥 원리를 제대로 배울 수 있습니다
+* 프레임워크의 고수준 함수 한 줄만 호출해 본 개발자는 RRF 수식이 뭔지, HNSW 인덱스가 어떻게 걸리는지 모른 채 넘어가기 쉽습니다.
+* 이 코드는 청킹([wiki_crawler.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/wiki_crawler.py#L44-L62))부터 RRF 점수 계산([hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py#L29-L36))까지 직접 수식과 SQL로 작성되어 있어, **RAG의 핵심 동작 원리를 체득하는 데 최고의 구조**입니다.
+
+---
+
+### 5.2 프레임워크 없이 직접 구현했을 때의 단점 (Cons)
+
+#### ① 새로운 데이터 소스나 파서를 추가할 때 직접 다 짜야 합니다 ("바퀴의 재발명")
+* **현재 상태**: 지금은 위키백과 API([wiki_crawler.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/wiki_crawler.py))만 다루기 때문에 정규식 몇 줄로 청킹이 끝났습니다.
+* **확장 시 문제**: 만약 향후 **"전공 서적 PDF 파일, 워드 문서, 노션 페이지, 유튜브 자막도 다 넣자!"**라고 요구사항이 커지면, 각 파일 형식을 읽고 표나 이미지를 처리하는 파서(Loader)와 청킹 로직을 직접 구현해야 합니다. 반면 LangChain이나 LlamaIndex에는 수백 가지 문서 로더(`PyPDFLoader`, `NotionPageReader` 등)가 이미 만들어져 있어 바로 가져다 쓸 수 있습니다.
+
+#### ② 모델이나 벡터 DB를 다른 종류로 교체할 때 손이 갑니다
+* [core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py)에서 OpenAI 호환 API들을 하나로 묶어두긴 했지만, 만약 API 규격이 완전히 다른 모델이나 새로운 기능(예: Tool Calling, 구조화된 JSON 스키마 강제 등)을 쓰려면 HTTP 요청/응답 파싱 코드를 직접 수정해야 합니다.
+* 마찬가지로 벡터 DB를 PostgreSQL(`pgvector`)에서 Pinecone이나 Qdrant로 바꾸려면 [hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py)의 SQL을 해당 DB 전용 API 코드로 새로 작성해야 합니다.
+
+#### ③ 모니터링(Langfuse 등)이나 부가 기능을 직접 심어야 합니다
+* [계획서 RAG+Langfuse.md](file:///Users/chanjong/cs-rag-tutor/docs/계획서%20RAG+Langfuse.md#L84-L96)에 나와 있는 설계 고민이 바로 이 단점의 대표적인 예시입니다.
+* 프레임워크를 쓰면 `CallbackHandler` 한 줄만 끼워 넣어도 *"검색에 몇 초 걸렸고, 프롬프트에 토큰이 몇 개 쓰였는지"* 자동으로 Langfuse에 기록됩니다.
+* 하지만 직접 구현한 코드에서는 [core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py)의 `_Messages.create`와 `_AsyncStream.__aexit__`, 그리고 [hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py)에 **개발자가 직접 시작/종료 추적 코드(Span)를 심어주어야 하며**, 스트리밍 도중 클라이언트가 연결을 끊었을 때 스팬이 누수되지 않도록 `finally` 처리도 직접 챙겨야 합니다.
+
+#### ④ 고급 RAG 기법 도입 시 직접 구현 부담이 있습니다
+* 향후 검색 품질을 더 높이기 위해 **Re-ranking**(검색된 후보를 교차 인코더 모델로 재정렬), **Multi-Query**(질문을 여러 각도로 변형해 검색), **Self-RAG**(답변 품질을 스스로 평가해 재검색) 같은 고급 기법을 도입하려 할 때, 프레임워크가 제공하는 기성품 모듈이 없으므로 로직을 직접 설계하고 코딩해야 합니다.
+
+---
+
+### 5.3 비교 요약표 및 결론
+
+| 비교 항목 | LLM 프레임워크 사용 (LangChain 등) | 프레임워크 없이 직접 구현 (현재 프로젝트) |
+| :--- | :--- | :--- |
+| **초기 개발 속도** | 매우 빠름 (레고 블록 조립하듯 구현) | 기본 뼈대(HTTP, SQL, 청킹)를 직접 짜야 함 |
+| **코드 이해도 & 디버깅** | 내부가 숨겨져 있어 에러 원인 파악이 어려움 | **모든 SQL과 프롬프트가 눈에 보여 디버깅이 매우 쉬움** |
+| **맞춤형 기능 구현** | 프레임워크 구조에 맞지 않으면 우회하기 힘듦 | **원하는 비즈니스 로직(쿼터, 커스텀 SSE 등) 자유자재 구현** |
+| **유지보수 안정성** | 잦은 라이브러리 업데이트로 코드가 깨지기 쉬움 | **표준 라이브러리 위주라 한 번 짜두면 고장 날 일이 거의 없음** |
+| **다양한 문서(PDF 등) 확장** | 이미 만들어진 수백 개 플러그인 즉시 활용 가능 | 파일 포맷별 파서를 직접 붙이고 다듬어야 함 |
+| **관측(Langfuse) 연동** | 플러그인 1~2줄로 자동 추적 | 각 함수(`llm.py`, `hybrid.py`)에 직접 추적 코드를 심어야 함 |
+
+> [!TIP]
+> **결론: 이 프로젝트의 아키텍처 선택은 적절했을까요?**
+> **매우 영리하고 실용적인 선택입니다.** 이 프로젝트는 데이터 소스가 **위키백과 하나**로 명확하고, 검색 저장소도 **PostgreSQL(`pgvector`) 하나**로 고정되어 있으며, **SSE 스트리밍과 수준별 튜터링이라는 뚜렷한 맞춤 규칙**을 가지고 있습니다. 이런 상황에서 무거운 프레임워크를 쓰지 않고 약 500줄의 깔끔한 Python 코드로 직접 구현한 덕분에 **코드가 읽기 쉽고, 속도가 빠르며, 유지보수하기 좋은 아키텍처**가 완성되었습니다.
+
+---
+
+## 6. 프로젝트 탄생 배경과 아키텍처 비하인드 스토리
+
+프로젝트 내 설계 문서들([PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md), [계획서 RAG+Langfuse.md](file:///Users/chanjong/cs-rag-tutor/docs/계획서%20RAG+Langfuse.md), [핸드오프 클라우드세션.md](file:///Users/chanjong/cs-rag-tutor/docs/핸드오프%20클라우드세션.md))과 남겨진 흔적 파일([core/anthropic.py](file:///Users/chanjong/cs-rag-tutor/backend/core/anthropic.py))을 살펴보면, **"왜 하필 이런 구조로 코드가 작성되었는가?"**에 대한 현실적인 협업·개발 배경 3가지가 그대로 드러납니다.
+
+### 6.1 Flutter 앱 개발자와의 명확한 역할 분담 및 API 키 보안
+* [PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L11-L14)의 핵심 목표는 **"기존 스택인 Flutter 앱과 REST API로 연동 가능한 구조를 하루 안에 완성"**하는 것이었습니다.
+* 만약 백엔드 서버 없이 **Flutter 앱 코드 안에 LLM API 키(`sk-...`)를 직접 넣어서 배포**한다면, 이는 손님들에게 나눠주는 도시락 상자 바닥에 비밀번호 없는 법인 신용카드 번호를 적어서 전국에 뿌리는 것과 같습니다.
+  1. **앱 설치 파일 역공학(디컴파일)**: 웹 브라우저 개발자 도구(`F12`)나 모바일 앱 디컴파일 도구를 쓰면 앱 안에 적힌 문자열(`sk-`, `AIza`, `pa-`)이 단 몇 초 만에 그대로 추출됩니다.
+  2. **네트워크 패킷 감청**: 코드 안에서 키를 아무리 암호화해 숨겨도, 앱이 LLM 서버로 요청을 보낼 때는 HTTP 헤더(`Authorization: Bearer ...`)에 진짜 키가 평문으로 실려 나가므로 프록시 툴이나 브라우저 `Network` 탭에서 즉시 노출됩니다.
+  3. **요금 폭탄 및 쿼터 무력화**: 해커들의 자동화 봇에 키가 탈취되면 하룻밤 사이에 수백만 원의 과금이 발생할 수 있으며, 무료 유저 일일 5회 제한([chain.py#L29](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py#L29)) 같은 비즈니스 규칙도 완전히 무력화됩니다.
+* 따라서 배포되는 Flutter 앱 설정([app/lib/config.dart](file:///Users/chanjong/cs-rag-tutor/app/lib/config.dart))에는 **오직 백엔드 서버 주소(`http://localhost:8000`)만 두고 비밀 키는 단 한 글자도 넣지 않았으며**, 진짜 API 키는 외부에서 접근할 수 없는 백엔드 서버의 `.env`([backend/core/config.py](file:///Users/chanjong/cs-rag-tutor/backend/core/config.py))에만 안전하게 보관하도록 분리했습니다.
+
+### 6.2 "당일 만료되는 \$100 크레딧"에서 "범용 LLM 어댑터"로의 전환
+현재 호출되지 않는 [core/anthropic.py](file:///Users/chanjong/cs-rag-tutor/backend/core/anthropic.py) 파일(11줄)에 이 프로젝트의 중요한 역사가 담겨 있습니다.
+
+1. **최초 시작 ([PRD.md#L12](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L12))**:
+   프로젝트 첫날의 목표는 **"오늘 만료되는 Anthropic(Claude) API 크레딧 \$100 내에서 MVP 구현"**이었습니다. 그래서 처음에는 공식 `anthropic` SDK를 쓰는 [core/anthropic.py](file:///Users/chanjong/cs-rag-tutor/backend/core/anthropic.py)를 만들고, 그에 맞춰 [chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py), [diagnose.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/diagnose.py), [curriculum.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/curriculum.py)를 전부 작성했습니다.
+2. **환경 변화 ([계획서 RAG+Langfuse.md#L7](file:///Users/chanjong/cs-rag-tutor/docs/계획서%20RAG+Langfuse.md#L7))**:
+   크레딧 만료 이후, 다른 협업자나 실행 환경에서 **무료 Gemini API, OpenAI API, 혹은 각자 보유한 다른 LLM API 키**로 프로젝트를 구동해야 하는 상황이 생겼습니다.
+3. **해결책 ([core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py#L1-L6) 위장 어댑터의 탄생)**:
+   이미 완성해 둔 RAG 체인 코드 6곳을 새로 다 뜯어고치면 기존 코드가 깨질 위험이 크므로, **겉모습은 Anthropic SDK(`client.messages.create`)인 척하면서 내부적으로는 OpenAI 호환 API로 통신하는 [core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py) 어댑터**를 직접 만든 것입니다.
+   * 덕분에 **누가 어떤 LLM API(Gemini, OpenAI, Groq, OpenRouter 등)를 가져와서 붙이더라도 `.env`의 `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` 세 줄만 바꾸면 서버 코드를 단 한 줄도 고치지 않고 바로 동작**하게 되었습니다.
+
+### 6.3 두 개의 독립 프로젝트(`cs-rag-tutor` & `playlist-bot`) 동시 개발
+* [PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L7)와 [핸드오프 문서](file:///Users/chanjong/cs-rag-tutor/docs/핸드오프%20클라우드세션.md#L22-L24)를 보면, 당시 **'동영상 재생목록 추천 봇(`playlist-bot`)'**과 이 **'CS RAG 튜터(`cs-rag-tutor`)'** 두 개의 서비스를 동시에 구축했습니다.
+* 두 프로젝트가 바이트 단위로 동일한 [core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py) 파일 하나를 복사해서 공유하도록 설계했기 때문에, 무거운 외부 LLM 프레임워크에 의존하지 않고 **파일 하나만 복사해 넣으면 어느 백엔드에서든 즉시 LLM 호출과 스트리밍이 가능한 초경량 구조**를 선택하게 된 것입니다.
+
+---
+
+## 7. 현재 프로젝트에 LangChain 프레임워크를 도입한다면? (매핑 및 활용 가이드)
+
+현재 프로젝트는 RAG의 각 단계가 역할별로 잘 분리되어 있어, 각 파일이 **LangChain의 어떤 부품(클래스)에 해당하는지 1:1로 대조**해 보면 향후 필요할 때 원하는 부분만 쉽게 LangChain으로 대체하거나 확장할 수 있습니다.
+
+### 7.1 내 프로젝트 파일 vs LangChain 부품 1:1 매핑표
+
+| 현재 프로젝트 파일 | 현재 직접 구현한 역할 | 대응하는 LangChain 모듈 |
+| :--- | :--- | :--- |
+| [wiki_crawler.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/wiki_crawler.py) | 위키백과 API 크롤링 + 정규식으로 섹션 단위 자르기 | `WikipediaLoader` + `RecursiveCharacterTextSplitter` |
+| [embedder.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/embedder.py) | Voyage API / 로컬 BGE-M3로 1024차원 벡터 생성 | `VoyageAIEmbeddings` / `HuggingFaceEmbeddings` |
+| [hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py) | `VEC_SQL` + `FTS_SQL` 실행 후 RRF 수식(`1/(60+rank)`) 계산 | `PGVector` + `EnsembleRetriever` *(RRF 공식 내장)* |
+| [core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py) | `httpx`로 직접 `/chat/completions` 호출 및 스트리밍 파싱 | `ChatOpenAI` *(또는 `ChatGoogleGenerativeAI`)* |
+| [prompts.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/prompts.py) | 파이썬 `str.format()`으로 `{level_style}` 주입 | `ChatPromptTemplate.from_messages(...)` |
+| [chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py) | 검색 → 프롬프트 조립 → 스트리밍 루프 연결 | **LCEL 파이프라인** (`prompt \| llm \| StrOutputParser()`) |
+| [diagnose.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/diagnose.py) | 응답 텍스트에서 `{`와 `}` 위치를 찾아 `json.loads()` | `llm.with_structured_output()` *(Pydantic 스키마 강제)* |
+
+---
+
+### 7.2 코드 비교 예시 (현재 순수 Python vs LangChain 적용 시)
+
+#### ① LLM 스트리밍 & Langfuse 자동 연동 ([core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py) + [chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py))
+123줄의 [core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py)와 수동 스팬 계측 대신, LangChain의 `ChatOpenAI`와 `CallbackHandler`를 조합하면 아래와 같이 간결해집니다.
+
+```python
+from langchain_openai import ChatOpenAI
+from langchain_core.prompts import ChatPromptTemplate
+from langfuse.callback import CallbackHandler
+
+# 1. LLM 및 Langfuse 자동 추적기 준비 (.env의 LANGFUSE 키 자동 인식)
+llm = ChatOpenAI(
+    model=settings.llm_model,
+    api_key=settings.llm_api_key,
+    base_url=settings.llm_base_url,
+    streaming=True,
+)
+langfuse_handler = CallbackHandler()
+
+# 2. LCEL 체인 조립 (프롬프트 | LLM)
+prompt = ChatPromptTemplate.from_messages([
+    ("system", TUTOR_SYSTEM),
+    ("placeholder", "{history}"),
+    ("human", "[참고 자료]\n{context}\n\n[질문]\n{question}"),
+])
+tutor_chain = prompt | llm
+
+# 3. chain.py 내부 스트리밍 루프 (토큰·비용·지연시간이 Langfuse에 자동 기록됨)
+async for chunk in tutor_chain.astream(
+    {
+        "level_style": LEVEL_STYLE[level],
+        "subject_label": SUBJECT_LABELS[subject],
+        "history": messages,
+        "context": format_context(hits),
+        "question": question,
+    },
+    config={"callbacks": [langfuse_handler]},
+):
+    yield {"event": "token", "data": chunk.content}
+```
+
+#### ② 객관식 진단 문제 & 커리큘럼 JSON 파싱 안정화 ([diagnose.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/diagnose.py#L11-L19))
+현재는 `txt[txt.find("{"):txt.rfind("}") + 1]`로 문자열을 직접 자르고 있지만, LangChain의 `with_structured_output`을 쓰면 LLM이 반드시 지정된 Pydantic 클래스 구조로만 응답하도록 강제할 수 있습니다.
+
+```python
+from pydantic import BaseModel
+
+class QuizQuestion(BaseModel):
+    question: str
+    options: list[str]
+    answer: int
+    topic: str
+
+# JSON 문법 오류 걱정 없이 즉시 파이썬 객체로 반환
+structured_llm = llm.with_structured_output(QuizQuestion)
+q = structured_llm.invoke(f"과목: {SUBJECT_LABELS[subject]}, 난이도: {difficulty}")
+```
+
+---
+
+### 7.3 기존 코드를 유지하면서 LangChain을 부분 도입하는 3단계 추천 전략
+
+이미 완성된 FastAPI + SSE 구조([routers/rag.py](file:///Users/chanjong/cs-rag-tutor/backend/routers/rag.py))와 PostgreSQL 하이브리드 검색([hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py))을 다 허물고 새로 짤 필요 없이, **앞으로 기능을 확장할 때 아래 3곳에 부분 도입(하이브리드 활용)**하는 것이 가장 효율적입니다.
+
+1. **위키백과 외에 PDF 교재·기출문제를 추가할 때 (`services/indexing/`)**:
+   * [PRD.md#L264](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L264)의 멀티 소스 확장 단계에서 PDF나 마크다운 파서를 직접 만드는 대신, LangChain의 `PyPDFLoader`와 `RecursiveCharacterTextSplitter`로 문서를 쪼갠 뒤 기존 [loader.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/loader.py)를 통해 `chunks` 테이블에 적재합니다.
+2. **진단([diagnose.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/diagnose.py)) 및 커리큘럼([curriculum.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/curriculum.py))의 JSON 안정성 확보**:
+   * 스트리밍이 필요 없는 단발성 JSON 생성 함수들에 `with_structured_output()`을 도입해 파싱 에러를 원천 차단합니다.
+3. **검색 고도화(Multi-Query, Re-ranking) 실험 시**:
+   * 기본 하이브리드 검색 구축이 끝난 뒤 [eval/run_eval.py](file:///Users/chanjong/cs-rag-tutor/backend/eval/run_eval.py) 점수를 더 높이고 싶을 때, LangChain의 `MultiQueryRetriever`(질문 다각화)나 `ContextualCompressionRetriever`(Re-ranker)를 검색 앞단에 연결해 품질을 개선할 수 있습니다.
