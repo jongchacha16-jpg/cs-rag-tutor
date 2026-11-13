@@ -27,10 +27,20 @@ class Settings(BaseSettings):
     langfuse_service_name: str = "cs-rag-tutor-backend"
     langfuse_environment: str = "local"
 
-    embed_provider: str = "voyage"  # voyage | local
+    # voyage: 무료 티어이지만 결제수단 없으면 3 RPM / 10K TPM 으로 대량 인덱싱 불가
+    # openai: LLM 과 같은 키. text-embedding-3-small + dimensions=1024 ($0.02/1M)
+    # local : 키 불필요, bge-m3 약 2GB 다운로드
+    embed_provider: Literal["voyage", "openai", "local"] = "voyage"
     voyage_api_key: str = ""
     database_url: str
     youtube_api_key: str = ""
+
+    # 위키 크롤링. Wikimedia 로봇 정책은 **연락처를 포함한 User-Agent** 를 요구하고,
+    # 없거나 불충분하면 403 "Please respect our robot policy" 를 돌려준다.
+    # https://w.wiki/4wJS — 직접 돌릴 때는 자신의 연락처로 바꾸는 것이 옳다.
+    wiki_user_agent: str = ("cs-rag-tutor/0.1 "
+                            "(https://github.com/jongchacha16-jpg/cs-rag-tutor) httpx")
+    wiki_concurrency: int = 4
 
     # 튜터 원가 통제
     free_daily_quota: int = 5

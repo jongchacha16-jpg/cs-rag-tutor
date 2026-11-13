@@ -207,3 +207,61 @@ async def test_소비자가_중간에_끊어도_루트_스팬이_닫힌다(lf, m
     await gen.aclose()
 
     assert lf.by_name("rag.chat").ends == 1
+
+
+# ---------------------------------------------------------------- OpenAI 임베딩 분기
+
+class FakeEmbedHTTP:
+    """embedder 가 쓰는 httpx.Client 대역. 요청 본문을 기록하고 역순으로 응답한다."""
+
+    def __init__(self):
+        self.bodies = []
+
+    def __call__(self, *a, **kw):
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def post(self, url, headers=None, json=None):
+        import httpx
+        self.bodies.append(json)
+        n = len(json["input"])
+        dim = json["dimensions"]
+        # index 를 뒤섞어 돌려준다 — 정렬하지 않으면 순서가 깨진다
+        data = [{"index": i, "embedding": [float(i)] * dim} for i in reversed(range(n))]
+        # raise_for_status() 가 request 를 요구하므로 함께 붙인다
+        return httpx.Response(200, json={"data": data, "usage": {"total_tokens": 11 * n}},
+                              request=httpx.Request("POST", url))
+
+
+def test_openai_임베딩이_1024차원을_요청하고_순서를_복원한다(lf, monkeypatch):
+    from services.indexing import embedder
+
+    monkeypatch.setattr(settings, "embed_provider", "openai")
+    fake = FakeEmbedHTTP()
+    monkeypatch.setattr(embedder.httpx, "Client", fake)
+
+    out = embedder.embed(["a", "b", "c"], input_type="document")
+
+    body = fake.bodies[-1]
+    assert body["model"] == embedder.OPENAI_MODEL
+    assert body["dimensions"] == 1024          # Vector(1024) 스키마와 일치해야 한다
+    # 응답이 역순으로 와도 입력 순서대로 복원된다 (index 정렬)
+    assert [v[0] for v in out] == [0.0, 1.0, 2.0]
+
+    sp = lf.by_name("embed")
+    assert sp.attrs["model"] == embedder.OPENAI_MODEL
+    assert sp.merged["output"] == {"count": 3, "dim": 1024}
+    assert sp.merged["usage_details"] == {"input": 33}
+
+
+def test_provider_에_허용되지_않은_값은_설정_단계에서_막힌다():
+    import pydantic
+    from core.config import Settings
+
+    with pytest.raises(pydantic.ValidationError):
+        Settings(database_url="postgresql://x/y", embed_provider="voyageai")
