@@ -7,6 +7,7 @@
   1. 관측은 절대 앱을 깨뜨리지 않는다. 초기화·스팬 생성 실패는 경고만 남기고 계속 간다.
   2. 호출부가 `if langfuse:` 로 분기하지 않는다. 꺼져 있으면 NULL_SPAN 이 조용히 받는다.
 """
+import contextlib
 import logging
 import threading
 from typing import Any
@@ -81,6 +82,55 @@ def start_observation(name: str, as_type: str = "span", **kw):
     except Exception as e:
         logger.warning("Langfuse 스팬 생성 실패 — 계측 없이 계속합니다: %s", e)
         return NULL_SPAN
+
+
+@contextlib.contextmanager
+def observe(name: str, as_type: str = "span", **kw):
+    """스팬을 **현재 스팬으로** 열고 블록이 끝나면 닫는다.
+
+    `start_observation` 과의 차이: 이쪽은 활성 컨텍스트에 자신을 올린다. 그래서 블록
+    안에서 만들어지는 스팬이 **자식으로 중첩**된다 (예: `hybrid.search` 안의 `embed`).
+    스팬을 열지 못하면 `NULL_SPAN` 을 내주고 본문은 그대로 실행한다 (C3).
+
+    본문 예외는 그대로 올리되(스팬에 ERROR 를 남기고), 스팬 기계장치 자체의 실패는
+    삼킨다 — 관측이 앱을 깨뜨리지 않는다.
+    """
+    c = client()
+    cm, span = None, NULL_SPAN
+    if c is not None:
+        try:
+            cm = c.start_as_current_observation(name=name, as_type=as_type, **kw)
+            span = cm.__enter__()
+        except Exception as e:
+            logger.warning("Langfuse 스팬 시작 실패 — 계측 없이 계속합니다: %s", e)
+            cm, span = None, NULL_SPAN
+    try:
+        yield span
+    except BaseException as e:
+        safe_update(span, level="ERROR", status_message=f"{type(e).__name__}: {e}")
+        raise
+    finally:
+        if cm is not None:
+            try:
+                cm.__exit__(None, None, None)
+            except Exception as e:
+                logger.warning("Langfuse 스팬 종료 실패 — 무시합니다: %s", e)
+
+
+@contextlib.contextmanager
+def trace_attributes(**kw):
+    """`user_id`/`session_id`/`tags` 등을 트레이스 전체에 전파한다. 실패해도 무해하다."""
+    c = client()
+    if c is None or not kw:
+        yield
+        return
+    try:
+        from langfuse import propagate_attributes
+        with propagate_attributes(**kw):
+            yield
+    except Exception as e:
+        logger.warning("Langfuse 속성 전파 실패 — 무시합니다: %s", e)
+        yield
 
 
 def safe_update(span, **kw) -> None:

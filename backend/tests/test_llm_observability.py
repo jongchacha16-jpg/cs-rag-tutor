@@ -3,6 +3,7 @@
 실제 Langfuse 서버에 붙지 않는다(핸드오프 §8.3). 검증 대상은 스팬의
 개수·종료 여부·속성이고, trace_id 같은 비결정값에는 의존하지 않는다.
 """
+import contextlib
 import json
 
 import httpx
@@ -44,8 +45,23 @@ class FakeClient:
         self.spans.append(sp)
         return sp
 
+    @contextlib.contextmanager
+    def start_as_current_observation(self, *, name, as_type="span", **kw):
+        sp = FakeSpan(name, {"as_type": as_type, **kw})
+        self.spans.append(sp)
+        try:
+            yield sp
+        finally:
+            sp.ends += 1
+
     def flush(self):
         pass
+
+    def by_name(self, name) -> FakeSpan:
+        for sp in self.spans:
+            if sp.name == name:
+                return sp
+        raise AssertionError(f"{name} 스팬이 없다. 있는 것: {[s.name for s in self.spans]}")
 
 
 @pytest.fixture
