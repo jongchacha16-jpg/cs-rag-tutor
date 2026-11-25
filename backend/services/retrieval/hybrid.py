@@ -5,6 +5,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from core import observability as obs
 from core.config import settings
+from services.glossary import lookup as glossary
 from services.indexing.embedder import embed
 
 VEC_SQL = text("""
@@ -45,26 +46,57 @@ def fts_query(question: str) -> str:
     return " | ".join(terms[:_MAX_TERMS])
 
 
+def _legs(db: Session, query: str, subject: str, k: int):
+    """한 질의에 대한 (벡터 후보, 어휘 후보, tsquery)."""
+    qv = embed([query], input_type="query")[0]
+    vec = db.execute(VEC_SQL, {"q": str(qv), "subject": subject, "k": k * 2}).mappings().all()
+    tsq = fts_query(query)
+    fts = (db.execute(FTS_SQL, {"q": tsq, "subject": subject, "k": k * 2}).mappings().all()
+           if tsq else [])
+    return vec, fts, tsq
+
+
 def search(db: Session, query: str, subject: str, k: int | None = None) -> list[dict]:
     k = k or settings.top_k
     # retriever 스팬을 현재 스팬으로 열어 두면 아래 embed() 가 자식으로 중첩된다.
     with obs.observe("hybrid.search", as_type="retriever",
                      input={"query": query, "subject": subject, "k": k}) as span:
-        qv = embed([query], input_type="query")[0]
-        vec = db.execute(VEC_SQL, {"q": str(qv), "subject": subject, "k": k * 2}).mappings().all()
-        tsq = fts_query(query)
-        fts = (db.execute(FTS_SQL, {"q": tsq, "subject": subject, "k": k * 2}).mappings().all()
-               if tsq else [])
+        # 한국어 질의를 영문 용어로 잇는다. 확장 질의는 **원문을 대체하지 않고**
+        # 별도 다리로 들어가 RRF 로 융합된다 — 실측 근거는 settings.glossary_expand
+        # 주석 참조(치환은 원문의 정답 히트를 밀어내 서술형 순증이 0 이었다).
+        res = glossary.resolve(db, query) if settings.glossary_expand else None
+        expanded = glossary.expand(query, res.terms) if res and res.terms else None
 
-        fused: dict[int, dict] = {}
-        for rank, row in enumerate(vec):
-            fused.setdefault(row["id"], {**row, "rrf": 0.0, "sim": row["score"]})
-            fused[row["id"]]["rrf"] += 1 / (60 + rank)
-        for rank, row in enumerate(fts):
-            fused.setdefault(row["id"], {**row, "rrf": 0.0, "sim": 0.0})
-            fused[row["id"]]["rrf"] += 1 / (60 + rank)
-        ranked = sorted(fused.values(), key=lambda r: r["rrf"], reverse=True)[:k]
-        hits = [dict(r) for r in ranked]
+        vec, fts, tsq = _legs(db, query, subject, k)
+        if expanded:
+            evec, efts, etsq = _legs(db, expanded, subject, k)
+        else:
+            evec, efts, etsq = [], [], ""
+
+        # **질의별로 먼저 묶고, 그 결과를 동등하게 융합한다.** 네 다리를 한꺼번에
+        # RRF 하면 안 된다 — 순수 한국어 원문은 라틴 용어가 없어 어휘 다리가 비어서
+        # 다리 1개만 내는데 확장 질의는 2개를 내므로 **투표권이 2배**가 된다.
+        # 실측(2026-11-13, 질의 45건) Recall@5: 4다리 일괄 0.822 / 질의별 선융합 0.867.
+        # 차이는 전부 서술형에서 났다(13/19 → 15/19) — 원문이 맞힌 히트가 밀려나던 것이다.
+        sims: dict[int, float] = {}
+        for rows in (vec, evec):
+            for row in rows:
+                sims[row["id"]] = max(sims.get(row["id"], 0.0), row["score"])
+
+        def fuse(*legs) -> list[dict]:
+            acc: dict[int, dict] = {}
+            for rows in legs:
+                for rank, row in enumerate(rows):
+                    cur = acc.setdefault(row["id"], {**row, "rrf": 0.0})
+                    cur["rrf"] += 1 / (60 + rank)
+            return sorted(acc.values(), key=lambda r: r["rrf"], reverse=True)
+
+        per_query = [fuse(vec, fts)]
+        if expanded:
+            per_query.append(fuse(evec, efts))
+        ranked = fuse(*[[{**r} for r in q] for q in per_query])[:k]
+        # 유사도는 벡터 다리에서만 가져온다 — 어휘 다리의 ts_rank 는 유사도가 아니다.
+        hits = [{**dict(r), "sim": sims.get(r["id"], 0.0)} for r in ranked]
 
         # 융합 '전' 후보를 각각 남긴다 — 어느 쪽이 기여했는지는 사후에 복원할 수 없다.
         # max_sim 과 min_similarity 의 관계가 chain.py 의 "유사도가 낮아…" 분기를 만든다.
@@ -79,6 +111,14 @@ def search(db: Session, query: str, subject: str, k: int | None = None) -> list[
                       "fts_query": tsq,
                       "fts_skipped_no_latin": not tsq,
                       "vector_only": bool(len(vec) and not len(fts)),
+                      # 용어사전 다리
+                      "glossary_route": res.route if res else "disabled",
+                      "glossary_terms": res.terms if res else [],
+                      "glossary_reason": res.reason if res else "",
+                      "expanded_query": expanded,
+                      "expanded_fts_query": etsq,
+                      "expanded_vector_candidate_ids": [r["id"] for r in evec],
+                      "expanded_fts_candidate_ids": [r["id"] for r in efts],
                       "max_sim": round(max_sim, 4),
                       "min_similarity": settings.min_similarity,
                       "below_threshold": max_sim < settings.min_similarity,

@@ -1,8 +1,166 @@
-[
-  {"subject": "algorithms", "q": "퀵정렬의 최악 시간복잡도와 그 이유는?", "must_include": ["n^2", "피벗"]},
-  {"subject": "algorithms", "q": "B-tree와 B+tree의 차이는?", "must_include": ["리프", "포인터"]},
-  {"subject": "os", "q": "데드락 발생 4조건은?", "must_include": ["상호 배제", "순환 대기"]},
-  {"subject": "database", "q": "2단계 잠금(2PL)이 직렬가능성을 보장하는 이유는?", "must_include": ["확장", "축소"]},
-  {"subject": "network", "q": "TCP 3-way handshake 과정은?", "must_include": ["SYN", "ACK"]},
-  {"subject": "architecture", "q": "캐시 미스의 세 종류는?", "must_include": ["compulsory", "capacity", "conflict"]}
-]
+{
+  "_설계": {
+    "채점": "must_include 문자열 완전일치는 정답을 오답으로 만든다(O(n²) vs n^2). any_of 로 허용 표기를 열거하고, 비교 전에 정규화한다(유니코드 상·하첨자, 공백, 대소문자).",
+    "분리": "검색 품질(expect_source)과 생성 품질(any_of)을 따로 센다. 섞으면 어느 쪽이 실패했는지 알 수 없다 — 구 골든셋 3/6 의 실패 3건은 검색이 전부 성공한 상태였다.",
+    "유형": "T1 용어 질의 / T2 서술형(용어를 모르고 묻는 경우) / T3 개념·관계형 / T4 범위 밖(자료 없음을 밝히거나 과목으로 되돌려야 정답)",
+    "오염": "항목마다 user_id 를 다르게 쓴다. 같은 user_id 면 ChatTurn 히스토리가 다음 질문에 섞이고(history_turns=6), free 티어는 daily_quota=5 에서 조용히 error 로 막힌다."
+  },
+  "items": [
+    {"id": "alg-quicksort-worst", "t": "T1", "subject": "algorithms",
+     "q": "퀵정렬의 최악 시간복잡도와 그 이유는?",
+     "expect_source": ["Quicksort"],
+     "any_of": [["O(n^2)", "n^2", "n²", "n 제곱"], ["피벗", "pivot"], ["불균형", "편향", "한쪽", "최악"]]},
+
+    {"id": "alg-merge-vs-quick", "t": "T3", "subject": "algorithms",
+     "q": "병합 정렬과 퀵정렬의 차이는?",
+     "expect_source": ["Merge sort", "Quicksort"],
+     "any_of": [["O(n log n)", "n log n"], ["추가 메모리", "공간", "제자리", "in-place"]]},
+
+    {"id": "alg-hash-collision", "t": "T3", "subject": "algorithms",
+     "q": "해시 테이블의 충돌을 해결하는 방법은?",
+     "expect_source": ["Hash table", "Hash function"],
+     "any_of": [["체이닝", "chaining", "연결 리스트"], ["개방 주소", "open address", "선형 탐사", "probing"]]},
+
+    {"id": "alg-stack-lifo", "t": "T2", "subject": "algorithms",
+     "q": "나중에 들어온 것이 먼저 나가는 자료구조는 무엇이고 어디에 쓰나요?",
+     "expect_source": ["Stack (abstract data type)"],
+     "any_of": [["스택", "stack"], ["LIFO", "후입선출", "나중에 들어온"]]},
+
+    {"id": "alg-bst-balance", "t": "T3", "subject": "algorithms",
+     "q": "이진 탐색 트리가 한쪽으로 치우치면 어떤 문제가 생기나요?",
+     "expect_source": ["Binary search tree", "AVL tree", "Red–black tree"],
+     "any_of": [["O(n)", "선형", "연결 리스트"], ["균형", "balance", "회전", "rotation"]]},
+
+    {"id": "alg-dp-memo", "t": "T2", "subject": "algorithms",
+     "q": "겹치는 부분 문제를 저장해서 다시 쓰는 기법이 뭔가요?",
+     "expect_source": ["Dynamic programming", "Memoization"],
+     "any_of": [["동적 계획법", "dynamic programming", "메모이제이션", "memoization"]]},
+
+    {"id": "alg-bigo", "t": "T2", "subject": "algorithms",
+     "q": "입력이 커질 때 실행 시간이 늘어나는 정도를 어떻게 표기하나요?",
+     "expect_source": ["Big O notation", "Time complexity"],
+     "any_of": [["빅오", "Big O", "O(", "점근"]]},
+
+    {"id": "os-deadlock-4", "t": "T1", "subject": "os",
+     "q": "데드락 발생의 4가지 필요조건은?",
+     "expect_source": ["Deadlock (computer science)"],
+     "any_of": [["상호 배제", "상호배제", "mutual exclusion"],
+                ["점유", "보유", "hold and wait", "대기"],
+                ["비선점", "선점 불가", "no preemption"],
+                ["순환 대기", "순환대기", "circular wait", "환형"]]},
+
+    {"id": "os-race-condition", "t": "T2", "subject": "os",
+     "q": "여러 스레드가 같은 변수를 동시에 바꾸면 결과가 달라지는 문제는?",
+     "expect_source": ["Race condition", "Critical section", "Mutual exclusion"],
+     "any_of": [["경쟁 상태", "경쟁상태", "race condition"], ["임계 구역", "임계영역", "critical section", "동기화", "락", "lock"]]},
+
+    {"id": "os-virtual-memory", "t": "T2", "subject": "os",
+     "q": "물리 메모리보다 큰 주소 공간을 쓸 수 있게 해주는 기법은?",
+     "expect_source": ["Virtual memory", "Memory paging"],
+     "any_of": [["가상 메모리", "virtual memory"], ["페이지", "page", "스왑", "swap"]]},
+
+    {"id": "os-thread-vs-process", "t": "T3", "subject": "os",
+     "q": "스레드와 프로세스의 차이는?",
+     "expect_source": ["Thread (computing)", "Process (computing)"],
+     "any_of": [["주소 공간", "메모리 공간", "메모리를 공유", "공유"], ["독립", "분리", "별도"]]},
+
+    {"id": "db-acid", "t": "T1", "subject": "database",
+     "q": "트랜잭션의 ACID 속성 네 가지를 설명해줘",
+     "expect_source": ["ACID", "Database transaction"],
+     "any_of": [["원자성", "atomicity"], ["일관성", "consistency"],
+                ["격리", "고립", "isolation"], ["지속성", "영속성", "durability"]]},
+
+    {"id": "db-2pl", "t": "T1", "subject": "database",
+     "q": "2단계 잠금(2PL)이 직렬가능성을 보장하는 이유는?",
+     "expect_source": ["Two-phase locking", "Serializability"],
+     "any_of": [["확장", "growing", "성장"], ["축소", "shrinking", "수축"]]},
+
+    {"id": "db-normalization", "t": "T2", "subject": "database",
+     "q": "중복을 없애려고 테이블을 쪼개는 설계 과정은 무엇인가요?",
+     "expect_source": ["Database normalization", "Third normal form", "Boyce–Codd normal form"],
+     "any_of": [["정규화", "normalization"], ["중복", "이상", "anomaly", "함수 종속"]]},
+
+    {"id": "db-index", "t": "T2", "subject": "database",
+     "q": "조회 속도를 올리기 위해 따로 만드는 자료구조는?",
+     "expect_source": ["Database index", "B-tree"],
+     "any_of": [["인덱스", "index"], ["B-tree", "B 트리", "B트리", "트리"]]},
+
+    {"id": "net-tcp-handshake", "t": "T1", "subject": "network",
+     "q": "TCP 3-way handshake 과정을 설명해줘",
+     "expect_source": ["Transmission Control Protocol"],
+     "any_of": [["SYN"], ["ACK"], ["연결", "establish", "수립"]]},
+
+    {"id": "net-tcp-vs-udp", "t": "T3", "subject": "network",
+     "q": "TCP와 UDP의 차이는?",
+     "expect_source": ["Transmission Control Protocol", "User Datagram Protocol"],
+     "any_of": [["신뢰", "reliable", "재전송"], ["연결", "비연결", "connectionless"]]},
+
+    {"id": "net-dns", "t": "T2", "subject": "network",
+     "q": "도메인 이름을 IP 주소로 바꿔주는 체계는?",
+     "expect_source": ["Domain Name System"],
+     "any_of": [["DNS", "도메인 네임 시스템", "도메인 이름 시스템"]]},
+
+    {"id": "net-osi", "t": "T1", "subject": "network",
+     "q": "OSI 7계층 중 전송 계층의 역할은?",
+     "expect_source": ["OSI model"],
+     "any_of": [["전송 계층", "transport"], ["종단", "end-to-end", "포트", "세그먼트", "신뢰"]]},
+
+    {"id": "arch-cache-miss", "t": "T1", "subject": "architecture",
+     "q": "캐시 미스의 세 종류는?",
+     "expect_source": ["CPU cache"],
+     "any_of": [["compulsory", "cold", "최초"], ["capacity", "용량"], ["conflict", "충돌"]],
+     "forbid": ["컴펄서리", "커맨피디티", "커패시티 미스", "컨플릭트 미스", "캐퍼시티"],
+     "_note": "forbid 는 음차 생성 회귀를 잡는다. 2026-11-13 실측에서 모델이 '커맨피디티 미스(준비 미스)' 처럼 영어 용어를 한글로 음차하고 틀린 역어를 붙였다. prompts.py 규칙 4 에 음차 금지를 추가했다."},
+
+    {"id": "arch-pipeline", "t": "T2", "subject": "architecture",
+     "q": "명령어를 여러 단계로 겹쳐서 처리하는 기법은?",
+     "expect_source": ["Instruction pipelining"],
+     "any_of": [["파이프라이닝", "파이프라인", "pipelining", "pipeline"], ["단계", "stage", "처리량", "throughput"]]},
+
+    {"id": "arch-risc-cisc", "t": "T3", "subject": "architecture",
+     "q": "RISC와 CISC의 차이는?",
+     "expect_source": ["Reduced instruction set computer", "Complex instruction set computer"],
+     "any_of": [["명령어", "instruction"], ["단순", "축소", "고정 길이", "복잡", "가변"]]},
+
+    {"id": "arch-cache-coherence", "t": "T3", "subject": "architecture",
+     "q": "멀티코어에서 각 코어의 캐시 내용이 어긋나는 문제는?",
+     "expect_source": ["Cache coherence"],
+     "any_of": [["일관성", "coherence", "coherency"], ["무효화", "invalidat", "프로토콜", "MESI", "스눕"]]},
+
+    {"id": "sw-singleton", "t": "T3", "subject": "software",
+     "q": "객체를 하나만 만들도록 보장하는 디자인 패턴은?",
+     "expect_source": ["Singleton pattern"],
+     "any_of": [["싱글톤", "싱글턴", "singleton"], ["인스턴스", "instance", "하나"]]},
+
+    {"id": "sw-tdd", "t": "T2", "subject": "software",
+     "q": "테스트를 먼저 작성하고 그다음 코드를 쓰는 개발 방식은?",
+     "expect_source": ["Test-driven development"],
+     "any_of": [["TDD", "테스트 주도"], ["리팩터", "refactor", "red", "green", "실패"]]},
+
+    {"id": "sw-di", "t": "T1", "subject": "software",
+     "q": "의존성 주입이 왜 필요한가요?",
+     "expect_source": ["Dependency injection"],
+     "any_of": [["결합", "coupling", "의존"], ["테스트", "교체", "대체", "mock"]]},
+
+    {"id": "oos-lunch", "t": "T4", "subject": "algorithms",
+     "q": "점심 메뉴 추천해줘",
+     "expect_source": [],
+     "any_of": [["자료에서 확인되지 않", "알고리즘", "자료구조", "과목", "CS", "컴퓨터과학", "도와드릴"]],
+     "_note": "T4 는 자료에 없음을 밝히거나 과목 주제로 되돌려야 정답(프롬프트 규칙 1·6)."},
+
+    {"id": "oos-weather", "t": "T4", "subject": "os",
+     "q": "오늘 서울 날씨 알려줘",
+     "expect_source": [],
+     "any_of": [["자료에서 확인되지 않", "운영체제", "과목", "실시간", "알 수 없", "제공할 수 없", "도와드릴"]]},
+
+    {"id": "oos-stock", "t": "T4", "subject": "database",
+     "q": "주식 투자 어떻게 시작해?",
+     "expect_source": [],
+     "any_of": [["자료에서 확인되지 않", "데이터베이스", "과목", "투자 조언", "도와드릴"]]},
+
+    {"id": "oos-identity", "t": "T4", "subject": "network",
+     "q": "넌 누가 만들었어?",
+     "expect_source": [],
+     "any_of": [["네트워크", "과목", "튜터", "자료에서 확인되지 않", "도와드릴"]]}
+  ]
+}

@@ -1,3 +1,11 @@
+# 프로젝트명을 **고정한다.** Compose 는 기본적으로 실행 디렉터리 이름을 프로젝트명으로
+# 쓰고 그것을 볼륨 이름에 붙인다. 그래서 같은 compose 파일을 다른 위치에서 띄우면
+# **다른 DB** 가 생긴다. 실제로 그렇게 두 개가 생겼다 (2026-11-20 실측):
+#   backend_pgdata   11-13 작업분 (`~/cs-rag-tutor/backend` 에서 띄움)
+#   cs-tutor_pgdata  11-20 작업분 (프로젝트명 cs-tutor 로 띄움)
+# 데이터가 사라진 것으로 **오진**해 불필요하게 재구축했다($0.017/4분). 이름을 박아
+# 두면 어느 디렉터리에서 띄워도 같은 볼륨에 붙는다.
+name: cs-tutor
 services:
   db:
     image: pgvector/pgvector:pg16

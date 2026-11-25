@@ -16,7 +16,8 @@ EMBED_DIM = 1024
 _BATCH = 100
 
 
-def _embed_openai(texts: list[str], input_type: str) -> tuple[list[list[float]], int]:
+def _embed_openai(texts: list[str], input_type: str,
+                  model: str = OPENAI_MODEL) -> tuple[list[list[float]], int]:
     """(벡터, 과금 토큰 수). LLM 과 같은 키·엔드포인트를 쓴다.
 
     `input_type` 은 쓰지 않는다 — Voyage 는 document/query 를 구분해 임베딩하지만
@@ -29,7 +30,7 @@ def _embed_openai(texts: list[str], input_type: str) -> tuple[list[list[float]],
     with httpx.Client(timeout=120) as c:
         for i in range(0, len(texts), _BATCH):
             r = c.post(f"{base}/embeddings", headers=headers,
-                       json={"model": OPENAI_MODEL, "input": texts[i:i + _BATCH],
+                       json={"model": model, "input": texts[i:i + _BATCH],
                              "dimensions": EMBED_DIM})
             r.raise_for_status()
             d = r.json()
@@ -61,16 +62,24 @@ def _embed_local(texts: list[str]) -> tuple[list[list[float]], int]:
     return _local_model.encode(texts, normalize_embeddings=True, batch_size=32).tolist(), 0
 
 
-def embed(texts: list[str], input_type: str = "document") -> list[list[float]]:
+def embed(texts: list[str], input_type: str = "document",
+          model: str | None = None) -> list[list[float]]:
+    """`model` 로 코퍼스 기본 모델을 덮어쓸 수 있다.
+
+    용어사전은 코퍼스와 **다른 모델**을 쓴다(settings.glossary_embed_model). 카드가
+    200건뿐이라 비싼 모델을 감당할 수 있고, 한국어 판별력 차이가 크다. openai
+    제공자에서만 의미가 있고 voyage/local 은 기존 모델을 그대로 쓴다.
+    """
     provider = settings.embed_provider
-    model = {"voyage": VOYAGE_MODEL, "openai": OPENAI_MODEL}.get(provider, LOCAL_MODEL)
+    model = model or {"voyage": VOYAGE_MODEL,
+                      "openai": OPENAI_MODEL}.get(provider, LOCAL_MODEL)
     with obs.observe("embed", as_type="embedding", model=model,
                      input={"count": len(texts), "input_type": input_type}) as span:
         t0 = time.perf_counter()
         if provider == "voyage":
             vecs, tokens = _embed_voyage(texts, input_type)
         elif provider == "openai":
-            vecs, tokens = _embed_openai(texts, input_type)
+            vecs, tokens = _embed_openai(texts, input_type, model)
         else:
             vecs, tokens = _embed_local(texts)
         obs.safe_update(

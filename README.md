@@ -1,28 +1,72 @@
 # CS RAG 튜터
 
-위키백과 CS 문서를 벡터 DB로 인덱싱하고, 하이브리드 검색(pgvector + Postgres full-text, RRF 결합)으로 근거를 찾아 출처를 인용하며 답하는 CS 학습 튜터. 적응형 레벨 진단과 4주 커리큘럼 생성을 포함한다.
+위키백과 CS 문서를 벡터 DB로 인덱싱하고, 하이브리드 검색(pgvector + Postgres
+full-text, RRF 결합)으로 근거를 찾아 **출처를 인용하며** 답하는 CS 학습 튜터.
+한국어 질의를 영문 코퍼스에 잇는 용어사전 계층과 Langfuse 관측을 포함한다.
+적응형 레벨 진단과 4주 커리큘럼 생성도 있다.
 
 ```
 backend/   FastAPI + pgvector  (RAG 파이프라인 본체)
 app/       Flutter (web)
-docs/      PRD, RAG+Langfuse 전환 계획서
+docs/      PRD · 계획서 · 운영기록(비용·시간·실패 기록)
 ```
 
-## 현재 상태
+## 현재 상태 (2026-11-20)
 
-- RAG 파이프라인은 **코드 완성, 미실행** (`chunks` 0건). 벡터 DB 구축이 다음 단계.
-- LLM은 `backend/core/llm.py` — OpenAI 호환 엔드포인트(기본 Gemini 무료 티어). `core/anthropic.py`는 하위 호환용 잔존이며 호출부 없음.
-- 진행 중 작업: Langfuse 관측 도입 → `docs/계획서 RAG+Langfuse.md`
+| | 값 |
+|---|---|
+| 코퍼스 | **206 문서 / 3,310 청크** (6과목) |
+| 용어사전 | **200 개념 / 한국어 표기 1,200개** |
+| 종단 검색 Recall@5 | **0.903** (용어사전 OFF 0.694) |
+| 골든셋 종합 | **0.900** (30항목) · 근거 첨부 30/30 |
+| 범위 밖 질의 기각 | 10/10 (용어사전) · 14/14 (유사도 게이트) |
+| 테스트 | 102개 |
+| 누적 API 비용 | 약 $0.14 |
+
+`gpt-4.1-mini` + `text-embedding-3-small`(코퍼스) / `text-embedding-3-large`(용어사전).
+전체 재구축은 약 **$0.017 / 4분**.
+
+측정값과 그 근거, 실패 기록은 전부 [`docs/운영기록.md`](docs/운영기록.md)에 있다.
+맨 앞에 「현재 상태」 절이 있고 그 아래는 날짜순 로그다.
+
+## 이 프로젝트에서 측정으로 뒤집힌 것들
+
+- **카테고리 순회로는 CS 교과 개념을 모을 수 없다.** `Quicksort`·`Hash table`·`Stack`이
+  코퍼스에 없고 `2010 flash crash`·`Andy Lomas`(예술가)가 들어 있었다. gold 개념
+  커버리지 4/44 → 손으로 고른 개념 시드로 바꿔 44/44
+- **어휘 검색(FTS)이 한 번도 기여한 적이 없었다.** `plainto_tsquery`가 모든 토큰을
+  AND로 묶어 한국어는 물론 **영어 질문에서도** 0건이었다
+- **한국어 질의는 번역 API도 LLM도 필요 없다.** 위키백과 언어간 링크(`langlinks`)가
+  무료로 정확한 ko↔en 대응을 준다 (구축 $0.0006 / 38초)
+- **확장 질의로 원문을 치환하면 안 된다.** 원문이 맞힌 정답을 밀어내 서술형 순증이
+  0이었다 → 원문을 별도 다리로 남기고 질의별 선융합
+- **임베딩 모델은 공간마다 다르게 쓴다.** 용어사전(200건)은 3-large, 코퍼스(3,310청크)는
+  3-small. 두 벡터 공간이 서로 비교되지 않으므로 재인덱싱이 불필요하다
 
 ## 시작하기
 
 ```bash
 cd backend
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env     # LLM_API_KEY, EMBED_PROVIDER, VOYAGE_API_KEY 입력
-docker compose up -d                                  # pgvector :5432
-.venv/bin/python -m services.indexing.loader algorithms   # 1과목 인덱싱 (약 5분)
+cp .env.example .env     # LLM_API_KEY, LANGFUSE_* 입력 (EMBED_PROVIDER=openai)
+docker compose up -d db                                   # pgvector :5432
+.venv/bin/python -m services.indexing.loader              # 6과목 인덱싱 (약 4분)
+.venv/bin/python -c "from db.postgres import SessionLocal; \
+  from services.glossary.builder import build; print(build(SessionLocal()))"   # 용어사전
 .venv/bin/python -m uvicorn main:app --port 8000
+```
+
+`docker-compose.yml`에 `name: cs-tutor`가 박혀 있다. Compose는 기본적으로 실행
+디렉터리 이름을 프로젝트명으로 쓰고 그것을 볼륨 이름에 붙이므로, 이름을 고정하지
+않으면 다른 위치에서 띄울 때 **다른 DB**가 생긴다(실제로 두 개가 생겼다).
+
+## 평가
+
+```bash
+.venv/bin/python eval/run_eval.py              # 골든셋 30항목 (출처/키워드/범위 밖)
+.venv/bin/python eval/glossary_eval.py --sweep # 용어사전 라우팅 + τ 스윕
+.venv/bin/python eval/retrieval_eval.py        # 확장 전후 종단 Recall@5
+.venv/bin/python -m pytest -q                  # 102개
 ```
 
 주요 엔드포인트: `/rag/subjects` `/rag/diagnose` `/rag/curriculum` `/rag/chat`(SSE) `/rag/history`
