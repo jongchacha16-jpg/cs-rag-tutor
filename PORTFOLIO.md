@@ -303,5 +303,6 @@ docker compose up -d db                                   # pgvector :5432
 | `backend/tests/` | 102개 |
 | `docs/운영기록.md` | **모든 수치·비용·실패의 1차 기록.** 맨 앞이 현재 상태, 아래는 날짜순 로그 |
 | `docs/계획서 RAG+Langfuse.md` | 설계 결정·게이트, 그리고 **계획이 예상하지 못한 것들** |
+| `docs/도커_컨테이너_운영.md` | 컨테이너 현황과 볼륨 진단 — 같은 compose 파일에서 DB 두 개가 생겨 데이터 소실로 오진한 기록 |
 
 저장소는 private입니다. 수치의 근거는 `docs/운영기록.md`에 전부 있습니다.
