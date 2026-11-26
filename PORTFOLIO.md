@@ -4,6 +4,8 @@
 full-text)으로 근거를 찾아 **출처를 인용하며** 답하는 CS 독학용 챗봇입니다.
 FastAPI + pgvector + Langfuse 관측으로 만들었습니다.
 
+> 서술형 발행본: https://topaz-soarer-390.notion.site/42428debe9df8012b2f1f73156ab0fdf
+
 에러 없이 잘 돌고 있었습니다. 그런데 평가셋을 만들어 측정해 보니 **네 가지가
 동시에 틀려 있었습니다.**
 
