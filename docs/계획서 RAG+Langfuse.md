@@ -3,7 +3,7 @@
 작성 2026-11-02 · 개정 2026-11-03
 대상 저장소: `~/cs-rag-tutor` (github.com/jongchacha16-jpg/cs-rag-tutor, private)
 부 대상: `~/playlist-bot` (github.com/jongchacha16-jpg/playlist-bot, private)
-선행 문서: `docs/PRD.md`
+선행 문서: `docs/archive/PRD.md` (보관됨 — 제품 방향이 바뀌기 전 버전)
 **이 문서는 PRD의 "LLM" 및 "환경변수(.env)" 절을 대체한다.** PRD는 아직 `ANTHROPIC_API_KEY` / "Claude Fable 5.1" 기준이지만, 코드는 9/18에 이미 OpenAI 호환(Gemini 무료 티어)으로 교체됐다. 두 문서가 충돌하면 이 계획서가 우선한다.
 
 ---

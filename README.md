@@ -8,7 +8,7 @@ full-text, RRF 결합)으로 근거를 찾아 **출처를 인용하며** 답하�
 ```
 backend/   FastAPI + pgvector  (RAG 파이프라인 본체)
 app/       Flutter (web)
-docs/      PRD · 계획서 · 운영기록(비용·시간·실패 기록)
+docs/      운영기록(비용·시간·실패 기록) · 계획서 · archive/ · langgraph/
 ```
 
 ## 현재 상태 (2026-11-20)
@@ -28,6 +28,22 @@ docs/      PRD · 계획서 · 운영기록(비용·시간·실패 기록)
 
 측정값과 그 근거, 실패 기록은 전부 [`docs/운영기록.md`](docs/운영기록.md)에 있다.
 맨 앞에 「현재 상태」 절이 있고 그 아래는 날짜순 로그다.
+
+### 문서 지도 — 읽는 순서
+
+| 목적 | 문서 |
+| --- | --- |
+| **지금 상태만 알고 싶다** | [`docs/운영기록.md`](docs/운영기록.md) **맨 앞 60줄** (「현재 상태」 절) |
+| 왜 그렇게 만들었나 (서술형) | [`PORTFOLIO.md`](PORTFOLIO.md) |
+| 특정 결정의 근거·실패 기록 | `docs/운영기록.md` 의 해당 날짜 절 |
+| 게이트 현황, 계획이 틀린 지점 | [`docs/계획서 RAG+Langfuse.md`](docs/계획서%20RAG+Langfuse.md) |
+| DB 가 비어 보인다 | [`docs/도커_컨테이너_운영.md`](docs/도커_컨테이너_운영.md) |
+| RAG 개념 학습 | `docs/RAG_아키텍처_가이드.md` |
+| 역할이 끝난 문서 | [`docs/archive/`](docs/archive/README.md) — **현재 코드와 다르다** |
+| 다른 세션의 LangGraph 설계 | [`docs/langgraph/`](docs/langgraph/README.md) — **운영 경로 아님** |
+
+운영기록은 1,900줄이 넘지만 **맨 앞 절만 현재 상태**이고 그 아래는 날짜순 로그다.
+값이 바뀌면 맨 앞 절을 갱신하고 로그에 근거를 덧붙인다.
 
 **위 수치를 읽을 때의 전제** — 평가셋이 과목별로 고르지 않다. 골든셋 30항목이
 algorithms 8 / software 3 으로 분포하고, 평가가 건드린 개념은 코퍼스의 **26%**

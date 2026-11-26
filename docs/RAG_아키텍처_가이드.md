@@ -317,10 +317,10 @@ RAG를 구현하려면 잘게 쪼갠 문서 조각들과 그 문서의 '의미 �
 
 ## 6. 프로젝트 탄생 배경과 아키텍처 비하인드 스토리
 
-프로젝트 내 설계 문서들([PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md), [계획서 RAG+Langfuse.md](file:///Users/chanjong/cs-rag-tutor/docs/계획서%20RAG+Langfuse.md), [핸드오프 클라우드세션.md](file:///Users/chanjong/cs-rag-tutor/docs/핸드오프%20클라우드세션.md))과 남겨진 흔적 파일([core/anthropic.py](file:///Users/chanjong/cs-rag-tutor/backend/core/anthropic.py))을 살펴보면, **"왜 하필 이런 구조로 코드가 작성되었는가?"**에 대한 현실적인 협업·개발 배경 3가지가 그대로 드러납니다.
+프로젝트 내 설계 문서들([PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/archive/PRD.md), [계획서 RAG+Langfuse.md](file:///Users/chanjong/cs-rag-tutor/docs/계획서%20RAG+Langfuse.md), [핸드오프 클라우드세션.md](file:///Users/chanjong/cs-rag-tutor/docs/archive/핸드오프%20클라우드세션.md))과 남겨진 흔적 파일([core/anthropic.py](file:///Users/chanjong/cs-rag-tutor/backend/core/anthropic.py))을 살펴보면, **"왜 하필 이런 구조로 코드가 작성되었는가?"**에 대한 현실적인 협업·개발 배경 3가지가 그대로 드러납니다.
 
 ### 6.1 Flutter 앱 개발자와의 명확한 역할 분담 및 API 키 보안
-* [PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L11-L14)의 핵심 목표는 **"기존 스택인 Flutter 앱과 REST API로 연동 가능한 구조를 하루 안에 완성"**하는 것이었습니다.
+* [PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/archive/PRD.md#L11-L14)의 핵심 목표는 **"기존 스택인 Flutter 앱과 REST API로 연동 가능한 구조를 하루 안에 완성"**하는 것이었습니다.
 * 만약 백엔드 서버 없이 **Flutter 앱 코드 안에 LLM API 키(`sk-...`)를 직접 넣어서 배포**한다면, 이는 손님들에게 나눠주는 도시락 상자 바닥에 비밀번호 없는 법인 신용카드 번호를 적어서 전국에 뿌리는 것과 같습니다.
   1. **앱 설치 파일 역공학(디컴파일)**: 웹 브라우저 개발자 도구(`F12`)나 모바일 앱 디컴파일 도구를 쓰면 앱 안에 적힌 문자열(`sk-`, `AIza`, `pa-`)이 단 몇 초 만에 그대로 추출됩니다.
   2. **네트워크 패킷 감청**: 코드 안에서 키를 아무리 암호화해 숨겨도, 앱이 LLM 서버로 요청을 보낼 때는 HTTP 헤더(`Authorization: Bearer ...`)에 진짜 키가 평문으로 실려 나가므로 프록시 툴이나 브라우저 `Network` 탭에서 즉시 노출됩니다.
@@ -330,7 +330,7 @@ RAG를 구현하려면 잘게 쪼갠 문서 조각들과 그 문서의 '의미 �
 ### 6.2 "당일 만료되는 \$100 크레딧"에서 "범용 LLM 어댑터"로의 전환
 현재 호출되지 않는 [core/anthropic.py](file:///Users/chanjong/cs-rag-tutor/backend/core/anthropic.py) 파일(11줄)에 이 프로젝트의 중요한 역사가 담겨 있습니다.
 
-1. **최초 시작 ([PRD.md#L12](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L12))**:
+1. **최초 시작 ([PRD.md#L12](file:///Users/chanjong/cs-rag-tutor/docs/archive/PRD.md#L12))**:
    프로젝트 첫날의 목표는 **"오늘 만료되는 Anthropic(Claude) API 크레딧 \$100 내에서 MVP 구현"**이었습니다. 그래서 처음에는 공식 `anthropic` SDK를 쓰는 [core/anthropic.py](file:///Users/chanjong/cs-rag-tutor/backend/core/anthropic.py)를 만들고, 그에 맞춰 [chain.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/chain.py), [diagnose.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/diagnose.py), [curriculum.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/curriculum.py)를 전부 작성했습니다.
 2. **환경 변화 ([계획서 RAG+Langfuse.md#L7](file:///Users/chanjong/cs-rag-tutor/docs/계획서%20RAG+Langfuse.md#L7))**:
    크레딧 만료 이후, 다른 협업자나 실행 환경에서 **무료 Gemini API, OpenAI API, 혹은 각자 보유한 다른 LLM API 키**로 프로젝트를 구동해야 하는 상황이 생겼습니다.
@@ -339,7 +339,7 @@ RAG를 구현하려면 잘게 쪼갠 문서 조각들과 그 문서의 '의미 �
    * 덕분에 **누가 어떤 LLM API(Gemini, OpenAI, Groq, OpenRouter 등)를 가져와서 붙이더라도 `.env`의 `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` 세 줄만 바꾸면 서버 코드를 단 한 줄도 고치지 않고 바로 동작**하게 되었습니다.
 
 ### 6.3 두 개의 독립 프로젝트(`cs-rag-tutor` & `playlist-bot`) 동시 개발
-* [PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L7)와 [핸드오프 문서](file:///Users/chanjong/cs-rag-tutor/docs/핸드오프%20클라우드세션.md#L22-L24)를 보면, 당시 **'동영상 재생목록 추천 봇(`playlist-bot`)'**과 이 **'CS RAG 튜터(`cs-rag-tutor`)'** 두 개의 서비스를 동시에 구축했습니다.
+* [PRD.md](file:///Users/chanjong/cs-rag-tutor/docs/archive/PRD.md#L7)와 [핸드오프 문서](file:///Users/chanjong/cs-rag-tutor/docs/archive/핸드오프%20클라우드세션.md#L22-L24)를 보면, 당시 **'동영상 재생목록 추천 봇(`playlist-bot`)'**과 이 **'CS RAG 튜터(`cs-rag-tutor`)'** 두 개의 서비스를 동시에 구축했습니다.
 * 두 프로젝트가 바이트 단위로 동일한 [core/llm.py](file:///Users/chanjong/cs-rag-tutor/backend/core/llm.py) 파일 하나를 복사해서 공유하도록 설계했기 때문에, 무거운 외부 LLM 프레임워크에 의존하지 않고 **파일 하나만 복사해 넣으면 어느 백엔드에서든 즉시 LLM 호출과 스트리밍이 가능한 초경량 구조**를 선택하게 된 것입니다.
 
 ---
@@ -427,7 +427,7 @@ q = structured_llm.invoke(f"과목: {SUBJECT_LABELS[subject]}, 난이도: {diffi
 이미 완성된 FastAPI + SSE 구조([routers/rag.py](file:///Users/chanjong/cs-rag-tutor/backend/routers/rag.py))와 PostgreSQL 하이브리드 검색([hybrid.py](file:///Users/chanjong/cs-rag-tutor/backend/services/retrieval/hybrid.py))을 다 허물고 새로 짤 필요 없이, **앞으로 기능을 확장할 때 아래 3곳에 부분 도입(하이브리드 활용)**하는 것이 가장 효율적입니다.
 
 1. **위키백과 외에 PDF 교재·기출문제를 추가할 때 (`services/indexing/`)**:
-   * [PRD.md#L264](file:///Users/chanjong/cs-rag-tutor/docs/PRD.md#L264)의 멀티 소스 확장 단계에서 PDF나 마크다운 파서를 직접 만드는 대신, LangChain의 `PyPDFLoader`와 `RecursiveCharacterTextSplitter`로 문서를 쪼갠 뒤 기존 [loader.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/loader.py)를 통해 `chunks` 테이블에 적재합니다.
+   * [PRD.md#L264](file:///Users/chanjong/cs-rag-tutor/docs/archive/PRD.md#L264)의 멀티 소스 확장 단계에서 PDF나 마크다운 파서를 직접 만드는 대신, LangChain의 `PyPDFLoader`와 `RecursiveCharacterTextSplitter`로 문서를 쪼갠 뒤 기존 [loader.py](file:///Users/chanjong/cs-rag-tutor/backend/services/indexing/loader.py)를 통해 `chunks` 테이블에 적재합니다.
 2. **진단([diagnose.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/diagnose.py)) 및 커리큘럼([curriculum.py](file:///Users/chanjong/cs-rag-tutor/backend/services/tutor/curriculum.py))의 JSON 안정성 확보**:
    * 스트리밍이 필요 없는 단발성 JSON 생성 함수들에 `with_structured_output()`을 도입해 파싱 에러를 원천 차단합니다.
 3. **검색 고도화(Multi-Query, Re-ranking) 실험 시**:
