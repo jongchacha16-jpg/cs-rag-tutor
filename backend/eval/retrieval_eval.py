@@ -21,7 +21,7 @@ sys.path.insert(0, ".")
 from sqlalchemy import text as sql
 
 from core import observability as obs
-from db.postgres import SessionLocal
+from db.postgres import SessionLocal, init_db
 from services.glossary import lookup
 from services.retrieval import hybrid
 
@@ -47,6 +47,9 @@ def main():
     ap.add_argument("--queries", default="eval/glossary_queries.json")
     a = ap.parse_args()
 
+    # ORM 과 실제 스키마를 맞춘다. 멱등이며, 이게 없으면 새 컬럼이 추가된 뒤
+    # 첫 ORM 질의가 psycopg UndefinedColumn 으로 죽는다 (2026-11-27 profile_meta).
+    init_db()
     db = SessionLocal()
     qs = [q for q in json.load(open(a.queries)) if q["gold"]]   # 네거티브는 제외
     docs = db.execute(sql("SELECT count(*) FROM documents")).scalar()

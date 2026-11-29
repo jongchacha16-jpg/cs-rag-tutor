@@ -1,0 +1,66 @@
+{
+  "_설계": {
+    "목적": "LangGraph 의 다중 과목 병렬 라우팅(Adaptive, 최대 3과목 팬아웃)을 재는 **능력 측정셋**이다. golden_set.json 60항목은 팬아웃이 0건이라(실측: detect_subjects_by_rules 로 전수 확인) 이 기능이 전혀 측정되지 않았다.",
+    "메인셋과 분리한 이유": "**classic 과의 종합 점수 비교에 섞으면 안 된다.** classic 은 탭으로 지정된 한 과목의 chunks 만 검색하므로, 근거가 다른 과목에 있는 항목은 구조적으로 출처를 맞힐 수 없다. 예: x-pubkey-vs-hash 의 근거는 network·algorithms 인데 탭은 software 다 — classic 은 software 청크만 본다. 이걸 메인셋에 넣으면 langgraph 가 이기도록 설계된 항목을 집계에 섞는 것이 된다.",
+    "읽는 법": "classic 점수는 **실패가 아니라 하한**이다(설계상 닿을 수 없는 근거). 의미 있는 비교는 langgraph 내부의 변경 전후다 — 예: synthesize 통합이나 채점 교체 후에도 팬아웃 품질이 유지되는지.",
+    "항목 선정": "6개 과목 쌍을 각각 하나씩 덮고, 탭(subject)은 6과목에 하나씩 배분했다. 모든 항목이 detect_subjects_by_rules 에서 2과목 이상으로 판정되는 것을 실측 확인했고, any_of 의 라틴 용어가 expect_source 문서에 실제로 있는지 eval/golden_audit.py 로 검사했다.",
+    "채점": "golden_set.json 과 동일하다 — expect_source 로 검색, any_of 로 생성, 비교 전 정규화.",
+    "실행": ".venv/bin/python eval/run_eval.py --engine langgraph --goldenset eval/golden_multi.json"
+  },
+  "items": [
+    {
+      "id": "x-cache-vs-vm",
+      "t": "T3",
+      "subject": "os",
+      "_pair": "os + architecture",
+      "q": "캐시와 가상 메모리는 지역성을 어떻게 다르게 활용하나요?",
+      "expect_source": ["CPU cache", "Virtual memory"],
+      "any_of": [["지역성", "locality"], ["캐시", "cache"], ["페이지", "page"]]
+    },
+    {
+      "id": "x-2pl-vs-mutex",
+      "t": "T3",
+      "subject": "database",
+      "_pair": "os + database",
+      "q": "데이터베이스의 2단계 잠금과 운영체제의 뮤텍스는 어떻게 다른가요?",
+      "expect_source": ["Two-phase locking", "Mutual exclusion"],
+      "any_of": [["잠금", "락", "lock"], ["상호 배제", "상호배제", "mutual exclusion"], ["트랜잭션", "transaction"]]
+    },
+    {
+      "id": "x-socket-syscall",
+      "t": "T3",
+      "subject": "network",
+      "_pair": "os + network",
+      "q": "TCP 소켓과 운영체제의 시스템 콜은 어떤 관계인가요?",
+      "expect_source": ["Network socket", "System call"],
+      "any_of": [["소켓", "socket"], ["시스템 콜", "시스템 호출", "system call"], ["커널", "kernel"]]
+    },
+    {
+      "id": "x-btree-vs-bst",
+      "t": "T3",
+      "subject": "algorithms",
+      "_pair": "algorithms + database",
+      "q": "데이터베이스 인덱스의 B-트리와 이진 탐색 트리의 차이는?",
+      "expect_source": ["Database index", "B-tree", "Binary search tree"],
+      "any_of": [["B-트리", "B트리", "B-tree"], ["균형", "balanced"], ["디스크", "disk"]]
+    },
+    {
+      "id": "x-coherence-vs-acid",
+      "t": "T3",
+      "subject": "architecture",
+      "_pair": "architecture + database",
+      "q": "캐시 일관성과 데이터베이스 일관성은 어떻게 다른가요?",
+      "expect_source": ["Cache coherence", "ACID"],
+      "any_of": [["캐시 일관성", "cache coherence", "coherence"], ["트랜잭션", "transaction", "ACID"]]
+    },
+    {
+      "id": "x-pubkey-vs-hash",
+      "t": "T3",
+      "subject": "software",
+      "_pair": "algorithms + network",
+      "q": "TLS 공개키 암호와 해시 함수의 차이는?",
+      "expect_source": ["Public-key cryptography", "Hash function"],
+      "any_of": [["공개키", "공개 키", "public key"], ["해시 함수", "해시함수", "hash function"]]
+    }
+  ]
+}

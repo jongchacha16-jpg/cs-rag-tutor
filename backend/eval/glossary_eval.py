@@ -24,7 +24,7 @@ from sqlalchemy import text as sql
 
 from core import observability as obs
 from core.config import settings
-from db.postgres import SessionLocal
+from db.postgres import SessionLocal, init_db
 from services.glossary import lookup
 
 TYPES = ("T1", "T2", "T3", "T4")
@@ -96,6 +96,9 @@ def main():
     ap.add_argument("--queries", default="eval/glossary_queries.json")
     a = ap.parse_args()
 
+    # ORM 과 실제 스키마를 맞춘다. 멱등이며, 이게 없으면 새 컬럼이 추가된 뒤
+    # 첫 ORM 질의가 psycopg UndefinedColumn 으로 죽는다 (2026-11-27 profile_meta).
+    init_db()
     db = SessionLocal()
     qs = json.load(open(a.queries))
     n_concepts = db.execute(sql("SELECT count(*) FROM concepts WHERE status='ok'")).scalar()

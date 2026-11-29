@@ -37,10 +37,13 @@ from sqlalchemy import text as sql
 
 from core import observability as obs
 from db.models import UserProfile
-from db.postgres import SessionLocal
+from db.postgres import SessionLocal, init_db, session_scope
 from services.tutor.chain import stream_answer
 
 LABELS = {"T1": "용어 질의", "T2": "서술형", "T3": "개념·관계형", "T4": "범위 밖"}
+
+# A/B 공정 조건: 두 엔진이 같은 수준 프롬프트와 같은 top_k 를 쓰게 한다.
+EVAL_LEVEL = "intermediate"
 _SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 
 
@@ -58,37 +61,80 @@ def covered(text: str, groups: list[list[str]]) -> tuple[int, list[list[str]]]:
     return len(groups) - len(missing), missing
 
 
-async def run_item(db, item, tier):
+async def run_item(db, item, tier, *, engine="classic", graph=None):
     uid = f"eval-{item['id']}"          # 항목마다 다른 사용자 → 히스토리 격리
     p = db.get(UserProfile, uid)
     if not p:
         p = UserProfile(user_id=uid)
         db.add(p)
     p.tier, p.daily_used = tier, 0
+    # **두 엔진의 레벨을 같게 고정한다.** 안 하면 classic 은 p.levels 가 비어
+    # `beginner` 로, langgraph 는 `intermediate` 하드코딩으로 돌아 시스템 프롬프트가
+    # 달라진다. `intermediate` 로 맞추는 이유는 top_k 까지 함께 일치하기 때문이다 —
+    # langgraph 의 setup_beginner 는 top_k=4 를 쓰고 setup_intermediate 는
+    # settings.top_k(=6) 를 쓰므로, beginner 로 맞추면 검색 폭이 6 vs 4 로 갈린다.
+    # (과거 운영기록의 골든셋 0.900 은 beginner 조건이라 이 수치와 직접 비교 불가.)
+    p.levels = {item["subject"]: EVAL_LEVEL}
     db.commit()
 
-    text, sources, errors, notices = "", [], [], []
+    text, sources, errors, notices, datasources = "", [], [], [], []
     t0 = time.perf_counter()
-    async for ev in stream_answer(db, uid, item["subject"], item["q"]):
-        if ev["event"] == "token":
-            text += ev["data"]
-        elif ev["event"] == "sources":
-            sources = ev["data"]
-        elif ev["event"] == "error":
-            errors.append(ev["data"])
-        elif ev["event"] == "notice":
-            notices.append(ev["data"])
+    if engine == "langgraph":
+        from services.agent.graph import run_tutor_agent
+
+        try:
+            res = await asyncio.to_thread(
+                run_tutor_agent,
+                graph,
+                {
+                    "user_id": uid,
+                    "subject": item["subject"],
+                    "question": item["q"],
+                    "level_tier": EVAL_LEVEL,
+                    "hitl_enabled": False,
+                },
+                thread_id=f"eval-{item['id']}",
+                user_id=uid,
+                subject=item["subject"],
+            )
+            text = res.get("final_answer", "")
+            sources = res.get("sources") or []
+            # 과목 팬아웃은 classic 과의 비교를 교란한다 (classic 은 항상 1과목).
+            # 어느 항목에서 일어났는지 보이게 남긴다.
+            datasources = list(res.get("datasources") or [])
+            if res.get("low_similarity_notice"):
+                notices.append(res["low_similarity_notice"])
+        except Exception as exc:
+            errors.append(f"{type(exc).__name__}: {exc}")
+    else:
+        async for ev in stream_answer(db, uid, item["subject"], item["q"]):
+            if ev["event"] == "token":
+                text += ev["data"]
+            elif ev["event"] == "sources":
+                sources = ev["data"]
+            elif ev["event"] == "error":
+                errors.append(ev["data"])
+            elif ev["event"] == "notice":
+                notices.append(ev["data"])
     return {"text": text, "sources": sources, "errors": errors, "notices": notices,
+            "datasources": datasources,
             "ms": round((time.perf_counter() - t0) * 1000)}
 
 
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tier", default="paid", choices=["free", "paid"])
+    ap.add_argument("--engine", default="classic", choices=["classic", "langgraph"],
+                    help="평가 대상 RAG 엔진 (classic 기준선 vs langgraph 멀티에이전트)")
+    ap.add_argument("--web-search", action="store_true",
+                    help="langgraph 엔진 실행 시 조건부 외부 웹 검색 슬롯 활성화")
     ap.add_argument("--only", default=None, help="id 접두사로 일부만 실행")
     ap.add_argument("--goldenset", default="eval/golden_set.json")
     a = ap.parse_args()
 
+    # ORM 과 실제 스키마를 맞춘다. 멱등이며, 이게 없으면 새 컬럼이 추가된 뒤
+    # 첫 ORM 질의가 psycopg UndefinedColumn 으로 죽는다 (2026-11-27 profile_meta).
+    init_db()
     db = SessionLocal()
     items = json.load(open(a.goldenset))["items"]
     if a.only:
@@ -99,15 +145,28 @@ async def main():
     db.execute(sql("DELETE FROM chat_turns WHERE user_id = ANY(:u)"), {"u": uids})
     db.commit()
 
+    lg_graph = None
+    if a.engine == "langgraph":
+        from services.agent.graph import build_tutor_master_graph
+
+        lg_graph = build_tutor_master_graph(
+            db_factory=session_scope,
+            use_llm=True,
+            enable_hitl=False,
+            enable_web_search=a.web_search,
+            persist_history=False,
+        )
+
     docs = db.execute(sql("SELECT count(*) FROM documents")).scalar()
     concepts = db.execute(sql("SELECT count(*) FROM concepts WHERE status='ok'")).scalar()
-    print(f"코퍼스 {docs}문서 / 용어사전 {concepts}개념 / 항목 {len(items)} / tier={a.tier}\n")
+    print(f"코퍼스 {docs}문서 / 용어사전 {concepts}개념 / 항목 {len(items)} "
+          f"/ engine={a.engine} / tier={a.tier}\n")
 
     rows = []
     with obs.observe("eval.golden_set", as_type="chain",
-                     input={"items": len(items), "tier": a.tier}) as run:
+                     input={"items": len(items), "tier": a.tier, "engine": a.engine}) as run:
         for it in items:
-            r = await run_item(db, it, a.tier)
+            r = await run_item(db, it, a.tier, engine=a.engine, graph=lg_graph)
             titles = [s["title"] for s in r["sources"]]
             src_ok = (not it["expect_source"]) or any(t in it["expect_source"] for t in titles)
             n_cov, missing = covered(r["text"], it["any_of"])
@@ -135,6 +194,14 @@ async def main():
         p["src"] += r["src_ok"]
         p["kw"] += r["kw_ok"]
         p["both"] += r["kw_ok"] and r["src_ok"] and not r["forbidden"]
+
+    # 과목 팬아웃: classic 은 항상 1과목이므로, 2과목 이상 검색한 항목은
+    # 출처 일치 확률이 아키텍처와 무관하게 올라간다. 교란을 명시한다.
+    fanned = [r for r in rows if len(r.get("datasources") or []) > 1]
+    if fanned:
+        print(f"\n※ 과목 팬아웃 {len(fanned)}항목 — classic 과 검색 범위가 다르다:")
+        for r in fanned:
+            print(f"   {r['id']}: {' + '.join(r['datasources'])}")
 
     print(f"\n{'유형':<16}{'건수':>5}{'출처 정확':>11}{'키워드':>9}{'종합':>8}")
     print("-" * 52)
