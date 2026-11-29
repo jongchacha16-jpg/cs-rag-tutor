@@ -10,9 +10,15 @@ services:
   db:
     image: pgvector/pgvector:pg16
     environment:
+      # **로컬 개발 전용 자격증명이다.** 이 컨테이너는 localhost 에만 바인딩되고
+      # 인터넷에 노출되지 않으며, 담고 있는 것은 영문 위키백과 공개 문서에서 만든
+      # 코퍼스와 평가용 더미 사용자뿐이다. 운영 배포 시에는 이 값을 쓰지 말고
+      # 환경변수/시크릿 매니저로 주입할 것.
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: cstutor
-    ports: ["5432:5432"]
+    # 127.0.0.1 로 명시 바인딩 — 기본값("5432:5432")은 0.0.0.0 이라 같은 네트워크의
+    # 다른 기기에서 접근할 수 있다.
+    ports: ["127.0.0.1:5432:5432"]
     volumes: ["pgdata:/var/lib/postgresql/data"]
 volumes:
   pgdata:
