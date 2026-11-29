@@ -21,8 +21,8 @@ docs/      운영기록(비용·시간·실패 기록) · 계획서 · archive/ 
 | 골든셋 종합 | **0.900** (60항목, 과목당 실질 9 균등) · 근거 첨부 60/60 |
 | | ↑ 과목별로는 **algorithms 0.600 / architecture 0.800 / 나머지 네 과목 1.000** 이다. 종합 하나로는 이 편차가 안 보인다 |
 | 범위 밖 질의 기각 | 10/10 (용어사전) · 14/14 (유사도 게이트) |
-| 테스트 | 102개 |
-| 누적 API 비용 | 약 $0.14 |
+| 테스트 | 123개 |
+| 누적 API 비용 | 약 $0.68 |
 
 `gpt-4.1-mini` + `text-embedding-3-small`(코퍼스) / `text-embedding-3-large`(용어사전).
 전체 재구축은 약 **$0.017 / 4분**.
@@ -95,7 +95,7 @@ docker compose up -d db                                   # pgvector :5432
 .venv/bin/python eval/golden_audit.py          # 골든셋 건전성 검사 (비용 0, exit 1 이면 결함)
 .venv/bin/python eval/glossary_eval.py --sweep # 용어사전 라우팅 + τ 스윕
 .venv/bin/python eval/retrieval_eval.py        # 확장 전후 종단 Recall@5
-.venv/bin/python -m pytest -q                  # 102개
+.venv/bin/python -m pytest -q                  # 123개
 ```
 
 주요 엔드포인트: `/rag/subjects` `/rag/diagnose` `/rag/curriculum` `/rag/chat`(SSE) `/rag/history`

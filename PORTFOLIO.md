@@ -276,7 +276,7 @@ docker compose up -d db                                   # pgvector :5432
 ## 테스트 · 평가
 
 ```bash
-.venv/bin/python -m pytest -q                  # 102개
+.venv/bin/python -m pytest -q                  # 123개
 .venv/bin/python eval/run_eval.py              # 골든셋 60항목
 .venv/bin/python eval/golden_audit.py          # 평가셋 건전성 (비용 0)
 .venv/bin/python eval/glossary_eval.py --sweep # 용어사전 라우팅 + τ 스윕
@@ -359,7 +359,7 @@ docker compose up -d db                                   # pgvector :5432
   `ef_search`는 기본값 40 그대로입니다. `[미검증]`
 - **사용자 평가가 없습니다.** 모든 수치가 자체 평가셋 기준입니다. 실제 학습자가 이
   답변으로 공부가 되는지는 측정하지 않았습니다. `[미검증]`
-- **CI가 없습니다.** 테스트 102개가 있지만 자동 실행되지 않아, 제가 손으로 돌리지
+- **CI가 없습니다.** 테스트 123개가 있지만 자동 실행되지 않아, 제가 손으로 돌리지
   않으면 깨진 것을 모릅니다.
 
 ---
