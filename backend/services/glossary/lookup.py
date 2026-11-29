@@ -23,21 +23,16 @@
   '완벽한 임계값은 없다' — 그래서 기각 사유를 스팬에 남긴다.
 """
 import re
+import threading
 import unicodedata
 from dataclasses import dataclass, field
 
-from sqlalchemy import text as sql
 from sqlalchemy.orm import Session
 
 from core import observability as obs
 from core.config import settings
+from db.repositories import ConceptRepository, SEM_SQL
 from services.indexing.embedder import embed
-
-SEM_SQL = sql("""
-SELECT en_title, ko_title, 1 - (embedding <=> CAST(:q AS vector)) AS score
-FROM concepts WHERE status = 'ok'
-ORDER BY embedding <=> CAST(:q AS vector) LIMIT :k
-""")
 
 _HANGUL = re.compile(r"[가-힣]")
 
@@ -65,21 +60,29 @@ class Resolution:
 
 
 _lex: dict[str, str] | None = None
+_lex_lock = threading.Lock()
 
 
 def _lexicon(db: Session) -> dict[str, str]:
-    """정규화된 한국어 표기 → 영문 제목. 206개 수준이라 메모리에 들고 있는다."""
+    """정규화된 한국어 표기 → 영문 제목. 206개 수준이라 메모리에 들고 있는다.
+
+    병렬 LangGraph 과목 서브그래프가 동시에 호출해도 경쟁 상태가 나지 않도록 락으로 보호한다.
+    """
     global _lex
-    if _lex is None:
-        rows = db.execute(sql(
-            "SELECT en_title, ko_title, aliases FROM concepts WHERE status='ok'")).all()
+    if _lex is not None:
+        return _lex
+    with _lex_lock:
+        if _lex is not None:
+            return _lex
+        rows = ConceptRepository.load_ok_concepts(db)
         _check_model(db)
-        _lex = {}
+        built: dict[str, str] = {}
         for en, ko, al in rows:
             for form in [ko, *(al or [])]:
-                _lex.setdefault(normalize(form), en)
-        _lex.update(_base_names(rows, set(_lex)))
-    return _lex
+                built.setdefault(normalize(form), en)
+        built.update(_base_names(rows, set(built)))
+        _lex = built
+        return _lex
 
 
 def _check_model(db: Session) -> None:
@@ -89,8 +92,7 @@ def _check_model(db: Session) -> None:
     무의미해지는데 예외도 경고도 나지 않는다. 그래서 여기서 멈춘다.
     """
     want = settings.glossary_embed_model
-    got = {m for (m,) in db.execute(sql(
-        "SELECT DISTINCT embed_model FROM concepts WHERE status='ok'"))}
+    got = ConceptRepository.distinct_embed_models(db)
     if not got or got == {want}:
         return
     raise RuntimeError(
@@ -137,7 +139,8 @@ def _base_names(rows, existing: set[str]) -> dict[str, str]:
 def reset_cache() -> None:
     """용어사전을 다시 만든 뒤 호출. 안 하면 구 사전이 프로세스에 남는다."""
     global _lex
-    _lex = None
+    with _lex_lock:
+        _lex = None
 
 
 def resolve(db: Session, question: str, k: int = 3,
@@ -165,7 +168,7 @@ def resolve(db: Session, question: str, k: int = 3,
         # 카드와 **같은 모델**로 임베딩해야 한다 (위 _check_model 참조).
         qv = embed([question], input_type="query",
                    model=settings.glossary_embed_model)[0]
-        rows = db.execute(SEM_SQL, {"q": str(qv), "k": k}).mappings().all()
+        rows = ConceptRepository.semantic_search(db, qv, k=k)
         kept = [r for r in rows if r["score"] >= tau]
 
         # 경로 A': 부분일치는 후보로만 합친다 (우선권 없음)

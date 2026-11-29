@@ -115,5 +115,19 @@ class Settings(BaseSettings):
     # 0.29→0.57 로 치솟아 원문의 정답 히트를 밀어내기 때문이다. 융합은 상실이 0 이다.
     glossary_expand: bool = True
 
+    # LangGraph 멀티에이전트 아키텍처 전환 및 기능 스위치 (기본 classic 유지로 A/B 비교 보장)
+    rag_engine: Literal["classic", "langgraph"] = "classic"
+    langgraph_enable_crag: bool = True
+    # 비-HITL 기본 OFF (2026-11-27 실측: 지연 -21%·비용 -18%). HITL 활성 시 graph.py 에서 강제 ON.
+    langgraph_enable_evaluator: bool = False
+    langgraph_enable_hitl: bool = False
+    # 외부 웹 검색 선택적 슬롯 (기본 OFF — 어휘문서 미매칭·저유사도·모호 질문 시 조건부 작동)
+    langgraph_enable_web_search: bool = False
+    langgraph_checkpointer: Literal["memory", "postgres"] = "memory"
+    langgraph_max_hitl_iterations: int = 3
+    # 평가(Judge) 전용 모델 — 비어 있으면 llm_model 재사용
+    judge_model: str = ""
+    tavily_api_key: str = ""
+
 
 settings = Settings()

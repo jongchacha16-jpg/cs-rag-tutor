@@ -10,3 +10,6 @@ pydantic-settings>=2.4
 sse-starlette>=2.1
 python-dotenv>=1.0
 langfuse==5.2.0
+langgraph>=1.0
+# 운영 환경에서 LANGGRAPH_CHECKPOINTER=postgres 사용 시 선택 설치:
+# langgraph-checkpoint-postgres>=2.0

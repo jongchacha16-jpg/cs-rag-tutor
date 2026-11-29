@@ -1,27 +1,12 @@
 """벡터 + Postgres full-text 하이브리드, RRF 결합."""
 import re
 
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 from core import observability as obs
 from core.config import settings
+from db.repositories import ChunkRepository, FTS_SQL, VEC_SQL
 from services.glossary import lookup as glossary
 from services.indexing.embedder import embed
-
-VEC_SQL = text("""
-SELECT c.id, c.section_path, c.content, d.title, d.url,
-       1 - (c.embedding <=> CAST(:q AS vector)) AS score
-FROM chunks c JOIN documents d ON d.id = c.document_id
-WHERE c.subject = :subject
-ORDER BY c.embedding <=> CAST(:q AS vector) LIMIT :k
-""")
-FTS_SQL = text("""
-SELECT c.id, c.section_path, c.content, d.title, d.url,
-       ts_rank(to_tsvector('english', c.content), to_tsquery('english', :q)) AS score
-FROM chunks c JOIN documents d ON d.id = c.document_id
-WHERE c.subject = :subject AND to_tsvector('english', c.content) @@ to_tsquery('english', :q)
-ORDER BY score DESC LIMIT :k
-""")
 
 _LATIN = re.compile(r"[A-Za-z][A-Za-z0-9\-]{1,}")
 _MAX_TERMS = 12
@@ -49,14 +34,14 @@ def fts_query(question: str) -> str:
 def _legs(db: Session, query: str, subject: str, k: int):
     """한 질의에 대한 (벡터 후보, 어휘 후보, tsquery)."""
     qv = embed([query], input_type="query")[0]
-    vec = db.execute(VEC_SQL, {"q": str(qv), "subject": subject, "k": k * 2}).mappings().all()
+    vec = ChunkRepository.vector_search(db, qv, subject, k * 2)
     tsq = fts_query(query)
-    fts = (db.execute(FTS_SQL, {"q": tsq, "subject": subject, "k": k * 2}).mappings().all()
-           if tsq else [])
+    fts = ChunkRepository.fts_search(db, tsq, subject, k * 2) if tsq else []
     return vec, fts, tsq
 
 
-def search(db: Session, query: str, subject: str, k: int | None = None) -> list[dict]:
+def search_with_meta(db: Session, query: str, subject: str, k: int | None = None) -> dict:
+    """하이브리드 검색 결과와 함께 용어사전·유사도 메타데이터를 함께 반환한다."""
     k = k or settings.top_k
     # retriever 스팬을 현재 스팬으로 열어 두면 아래 embed() 가 자식으로 중첩된다.
     with obs.observe("hybrid.search", as_type="retriever",
@@ -101,6 +86,11 @@ def search(db: Session, query: str, subject: str, k: int | None = None) -> list[
         # 융합 '전' 후보를 각각 남긴다 — 어느 쪽이 기여했는지는 사후에 복원할 수 없다.
         # max_sim 과 min_similarity 의 관계가 chain.py 의 "유사도가 낮아…" 분기를 만든다.
         max_sim = max((h.get("sim") or 0) for h in hits) if hits else 0.0
+        glossary_route = res.route if res else "disabled"
+        glossary_terms = res.terms if res else []
+        glossary_reason = res.reason if res else ""
+        below_threshold = max_sim < settings.min_similarity
+
         obs.safe_update(
             span,
             output={"hit_ids": [h["id"] for h in hits],
@@ -112,15 +102,27 @@ def search(db: Session, query: str, subject: str, k: int | None = None) -> list[
                       "fts_skipped_no_latin": not tsq,
                       "vector_only": bool(len(vec) and not len(fts)),
                       # 용어사전 다리
-                      "glossary_route": res.route if res else "disabled",
-                      "glossary_terms": res.terms if res else [],
-                      "glossary_reason": res.reason if res else "",
+                      "glossary_route": glossary_route,
+                      "glossary_terms": glossary_terms,
+                      "glossary_reason": glossary_reason,
                       "expanded_query": expanded,
                       "expanded_fts_query": etsq,
                       "expanded_vector_candidate_ids": [r["id"] for r in evec],
                       "expanded_fts_candidate_ids": [r["id"] for r in efts],
                       "max_sim": round(max_sim, 4),
                       "min_similarity": settings.min_similarity,
-                      "below_threshold": max_sim < settings.min_similarity,
+                      "below_threshold": below_threshold,
                       "rrf_k": 60, "candidate_limit": k * 2})
-        return hits
+        return {
+            "hits": hits,
+            "max_sim": max_sim,
+            "glossary_route": glossary_route,
+            "glossary_terms": glossary_terms,
+            "glossary_reason": glossary_reason,
+            "expanded_query": expanded,
+            "below_threshold": below_threshold,
+        }
+
+
+def search(db: Session, query: str, subject: str, k: int | None = None) -> list[dict]:
+    return search_with_meta(db, query, subject, k=k)["hits"]

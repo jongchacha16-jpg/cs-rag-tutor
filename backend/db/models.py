@@ -30,6 +30,7 @@ class UserProfile(Base):
     user_id: Mapped[str] = mapped_column(String(100), primary_key=True)
     tier: Mapped[str] = mapped_column(String(20), default="free")
     levels: Mapped[dict] = mapped_column(JSON, default=dict)  # {subject: level}
+    profile_meta: Mapped[dict] = mapped_column(JSON, default=dict)  # 7단계 진단 결과 + remember_profile
     daily_used: Mapped[int] = mapped_column(Integer, default=0)
     daily_reset: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
