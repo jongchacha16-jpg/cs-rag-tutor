@@ -1,17 +1,23 @@
-# langgraph — 다른 세션에서 진행 중인 설계
+# langgraph — LangGraph 멀티에이전트 설계·구현·평가 문서
 
-**이 폴더는 현재 운영 코드가 아니다.** 라우터·`main.py` 에 연결돼 있지 않고
-(`grep langgraph backend/main.py backend/routers/` 는 빈 결과), git 에도 추적되지
-않는 상태로 작성됐다.
+**기본 운영 경로는 여전히 `classic`(`RAG_ENGINE=classic`)이다.**
+단, `backend/main.py` 는 `RAG_ENGINE=langgraph` 일 때만 `routers/agent.py`(`/agent/*`)를
+조건부 마운트한다(`from routers import agent` 도 `if` 블록 안쪽에 격리되어 classic 배포가
+`langgraph` 설치에 묶이지 않는다). `services/agent/`·`routers/agent.py` 및 아래 미추적 문서는
+A/B 검증이 끝날 때까지 git 미추적 상태로 관리한다.
 
-| 문서 | 줄 |
+| 문서 | 역할 |
 | --- | --- |
-| `RAG_검색분석_및_LangGraph_설계.md` | 205 |
-| `LangGraph_Corrective_RAG_설계.md` | 307 |
-| `LangGraph_Adaptive_RAG_설계.md` | 244 |
-| `LangGraph_Self_RAG_설계.md` | 234 |
+| `RAG_검색분석_및_LangGraph_설계.md` | 7단계 학습자 진단 + 수준별 조건부 엣지 설계 |
+| `LangGraph_Corrective_RAG_설계.md` | 이중 `Send` Map-Reduce CRAG + `Overwrite([])` 설계 |
+| `LangGraph_Adaptive_RAG_설계.md` | 규칙 우선 + LLM 보조 다중 도메인 라우팅 설계 |
+| `LangGraph_Self_RAG_설계.md` | 결정론적 `THRESHOLDS` + `judge_error` 격리 설계 |
+| `implement.md` | 통합 구현 명세, 파일 맵, 최적화 내역 및 실행 가이드 |
+| `평가_2026-11-27.md` | 30항목 A/B 실측, 단계별 분해(§10), 구조 점검(§7) |
+| `작업지시_2026-11-27.md` | §10 분해 기반 최적화 작업 지시 및 측정·소유 규약 |
 
-관련 코드(미추적): `backend/services/tutor/langgraph_tutor.py`,
+관련 코드(미추적): `backend/services/agent/`, `backend/routers/agent.py`,
+`backend/services/tutor/langgraph_tutor.py`, `backend/tests/test_agent_architecture.py`,
 `backend/tests/test_langgraph_tutor.py`
 
 ## 왜 분리해 두는가
@@ -25,21 +31,21 @@
 **평가셋과 측정 도구는 공유한다.** 양쪽이 다른 평가셋을 쓰면 비교가 성립하지 않는다.
 
 ```bash
-.venv/bin/python eval/run_eval.py               # 골든셋 30항목 (출처/키워드/범위 밖)
-.venv/bin/python eval/retrieval_eval.py         # 종단 Recall@5
-.venv/bin/python eval/glossary_eval.py --sweep  # 용어사전 라우팅 + τ 스윕
+.venv/bin/python eval/golden_audit.py                       # 골든셋 건전성 검사 (비용 0)
+.venv/bin/python eval/run_eval.py --engine classic          # 골든셋 60항목 (classic 기준선)
+.venv/bin/python eval/run_eval.py --engine langgraph        # 골든셋 60항목 (langgraph)
+.venv/bin/python eval/retrieval_eval.py                     # 종단 Recall@5
+.venv/bin/python eval/glossary_eval.py --sweep              # 용어사전 라우팅 + τ 스윕
 ```
 
-**현재 운영 경로의 기준선** (2026-11-20 실측, 비교 대상):
+**구 30항목 기준선** (참고용 — 2026-11-27 골든셋이 **60항목**으로 확대되어 새 기준선 재측정 필요):
 
-| 지표 | 값 |
-| --- | --- |
-| 종단 검색 Recall@5 | **0.903** (용어사전 OFF 0.694) |
-| 골든셋 종합 | **0.900** (30항목) |
-| 골든셋 출처 정확도 / 키워드 | 0.933 / 0.967 |
-| 범위 밖 질의 기각 | 10/10 (용어사전) · 14/14 (유사도 게이트) |
-| 질의 지연 중위 | 615~690ms |
-| 질의당 비용 | 약 $0.0013 (골든셋 30항목 $0.025) |
+| 지표 | 값 | 비고 |
+| --- | --- | --- |
+| 종단 검색 Recall@5 | **0.903** (용어사전 OFF 0.694) | 2026-11-20 실측 |
+| 구 30항목 골든셋 종합 (동일 조건 `intermediate`) | classic **0.900** vs langgraph **0.900** | 결함 `arch-cache-miss` 제외 29항목: 0.897 vs **0.931** |
+| 구 30항목 지연 중위 / p95 | classic 4,805 / 6,909ms · langgraph 13,722 / 22,550ms | `평가_2026-11-27.md` §9·§10 참조 |
+| 구 30항목 질의당 비용 | classic $0.001394 · langgraph $0.004767 (최적화 전) | ⓵~⓷ 적용 후 60항목 재측정 예정 |
 
 비교할 때 **반드시 함께 볼 것**:
 
