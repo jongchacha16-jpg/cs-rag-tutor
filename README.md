@@ -1,5 +1,7 @@
 # CS RAG 튜터
 
+[![CI](https://github.com/jongchacha16-jpg/cs-rag-tutor/actions/workflows/ci.yml/badge.svg)](https://github.com/jongchacha16-jpg/cs-rag-tutor/actions/workflows/ci.yml)
+
 위키백과 CS 문서를 벡터 DB로 인덱싱하고, 하이브리드 검색(pgvector + Postgres
 full-text, RRF 결합)으로 근거를 찾아 **출처를 인용하며** 답하는 CS 학습 튜터.
 한국어 질의를 영문 코퍼스에 잇는 용어사전 계층과 Langfuse 관측을 포함한다.
@@ -97,5 +99,10 @@ docker compose up -d db                                   # pgvector :5432
 .venv/bin/python eval/retrieval_eval.py        # 확장 전후 종단 Recall@5
 .venv/bin/python -m pytest -q                  # 123개
 ```
+
+테스트는 **DB 도 API 키도 쓰지 않는다** — `backend/conftest.py` 가 `core.config` import
+전에 더미 `DATABASE_URL` 을 넣고 `LANGFUSE_*` 를 비운다. 그래서 GitHub Actions 에서
+서비스 컨테이너 없이 돌고, **테스트가 실제 Langfuse 프로젝트로 트레이스를 보내지도 않는다.**
+워크플로는 `.github/workflows/ci.yml` 이고 `.env` 가 추적되는지도 함께 검사한다.
 
 주요 엔드포인트: `/rag/subjects` `/rag/diagnose` `/rag/curriculum` `/rag/chat`(SSE) `/rag/history`

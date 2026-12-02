@@ -1,0 +1,59 @@
+# pytest 자동 실행. 포트폴리오 갭 분석에서 마지막까지 남아 있던 항목이다 —
+# 테스트 123개가 있어도 **손으로 돌리지 않으면 깨진 것을 모른다**.
+#
+# DB 도 API 키도 쓰지 않는다. `backend/conftest.py` 가 `core.config` import 전에
+# 더미 `DATABASE_URL` 을 넣고 `LANGFUSE_*` 를 비우기 때문이다. 그래서 서비스
+# 컨테이너가 필요 없고, **테스트가 실제 Langfuse 프로젝트로 트레이스를 보내지도 않는다.**
+# `.env` 없는 클론에서 123개 통과를 확인하고 이 워크플로를 썼다 (2026-12-02).
+name: CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# 같은 브랜치에 연달아 푸시하면 이전 실행을 취소한다 (무료 러너 분을 아낀다)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # 로컬 개발 버전(3.13.9)과 맞춘다. 행렬로 3.12 를 같이 돌리지 않는 이유는
+      # **한 번도 3.12 로 돌려본 적이 없어서**다 — 통과하면 근거 없는 안심이 되고
+      # 실패하면 CI 가 신호가 아니라 잡음이 된다. 지원 버전을 늘릴 때 같이 늘린다.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: 의존성 설치
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+
+      # `.env` 가 커밋되면 공개 저장소에서 회수가 안 된다. gitignore 를 믿지 않고
+      # 추적 목록을 직접 본다 — 한 번은 `workspace.json` 이 .gitignore 추가 전에
+      # 이미 추적되고 있어서 무시되지 않았다.
+      - name: .env 가 추적되지 않는지 확인
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$'; then
+            echo "::error::.env 가 저장소에 추적되고 있습니다. 공개 저장소에서는 회수가 불가능합니다."
+            exit 1
+          fi
+          echo "OK — .env 추적 없음"
+
+      - name: pytest
+        working-directory: backend
+        run: python -m pytest -q
