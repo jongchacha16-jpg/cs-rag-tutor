@@ -1,6 +1,16 @@
 # CS RAG 튜터: Corrective RAG 적용 설계 — 3단계 등급과 이중 `Send` 지식 정제
 
-> **상태**: 설계 문서 (미구현). 코드 변경은 아직 없다. §5~§8은 구현할 때 그대로 따를 수 있는 명세다.
+> **상태 (2026-12-06 정정)**: 이전 머리말은 *"설계 문서 (미구현). 코드 변경은 아직 없다"* 였다.
+> **구현됐다** — `backend/services/agent/subject_crag.py` 에 이중 `Send` Map-Reduce,
+> `Overwrite([])`, `RetryPolicy(max_attempts=3)`, 그리고 설계에 없던 앞단 조기 차단
+> (`early_oos_reject`, LLM 0회)이 들어갔다. 실측은 [`평가_2026-11-27.md`](./평가_2026-11-27.md)
+> §9·§10·§12, 파일 맵은 [`implement.md`](./implement.md) §4.
+>
+> **설계와 달라진 것**: §10 은 *"웹 보정은 넣지 않는다"* 고 결정했지만 실제로는
+> `tools.py` 에 `should_trigger_web_search()` + `tavily_web_search()` 로 **기본 OFF
+> 옵트인**(`LANGGRAPH_ENABLE_WEB_SEARCH`)으로 넣었고 `subject_crag.py` 에 배선돼 있다.
+> **다만 켜고 측정한 기록이 없다** — 운영기록에 Tavily 실행 흔적이 0건이다.
+> §5~§8 은 구현 당시 따른 명세이므로 코드와 대조용으로 유효하다.
 > **출처 아키텍처**: LLM_04 `05_Agent/LAR_03_Corrective_RAG.ipynb` (§1 등급·정제 체인, §2 이중 `Send` Map-Reduce)
 > **원 논문**: Yan et al., *Corrective Retrieval Augmented Generation* (2024)
 > **관련 문서**: [RAG 검색분석 및 LangGraph 설계](RAG_검색분석_및_LangGraph_설계.md) · [Adaptive RAG 설계](LangGraph_Adaptive_RAG_설계.md) · [Self-RAG 설계](LangGraph_Self_RAG_설계.md)

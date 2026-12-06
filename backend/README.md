@@ -2,11 +2,17 @@
 
 Wikipedia CS 문서 기반 RAG 튜터. 진단 → 커리큘럼 → 튜터 채팅. (프로젝트 1 재생목록 봇은 `../playlist-bot/`)
 
-## 오늘 실행 순서 (약 2시간)
+> **이 문서는 2026-09-18 MVP 당일 계획서다 (2026-12-06 확인).** 아래 절차와 크레딧 추정은
+> 그날의 전제이고, 그 뒤 LLM 이 OpenAI 호환으로 교체되는 등 전제가 바뀌었다.
+> **현재 재현 절차는 [`../PORTFOLIO.md`](../PORTFOLIO.md) 「실행 / 재현」, 현재 설정값과
+> 그 근거는 [`../docs/운영기록.md`](../docs/운영기록.md) 「현재 상태」를 본다.**
+> 환경변수의 정본은 항상 `.env.example` 이다 — 이 파일에 키 목록을 다시 적지 않는다.
+
+## 실행 순서 (2026-09-18 작성)
 
 ```bash
 cd backend
-cp .env.example .env            # ANTHROPIC_API_KEY, VOYAGE_API_KEY(또는 EMBED_PROVIDER=local), YOUTUBE_API_KEY
+cp .env.example .env            # 필요한 키는 .env.example 주석을 본다 (지금은 LLM_API_KEY 기준)
 docker compose up -d            # pgvector Postgres
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
@@ -34,15 +40,18 @@ curl -N -X POST localhost:8000/rag/chat -H 'content-type: application/json' -d '
 python eval/run_eval.py
 ```
 
-## 크레딧 배분 (실측 후 조정)
+## 크레딧 배분 (2026-09-18 추정 — 실측과 다르다)
 
-| 작업 | 예상 |
-| --- | --- |
-| 진단 문항 생성 (6과목 × 15문항) | ~$3 |
-| 튜터 채팅 테스트 100회 | ~$15 (캐싱 적중 시) |
-| 여유 | 나머지는 Flutter 연동 중 반복 테스트에 사용 |
+| 작업 | 당시 예상 | 실제 |
+| --- | --- | --- |
+| 진단 문항 생성 (6과목 × 15문항) | ~$3 | — |
+| 튜터 채팅 테스트 100회 | ~$15 (캐싱 적중 시) | — |
+| **프로젝트 전체 누적** | — | **약 $0.68** (2026-11-29) |
 
-임베딩은 Anthropic 크레딧을 쓰지 않는다. Voyage 무료 티어(월 2억 토큰) 또는 로컬 bge-m3로 충당.
+**Anthropic 크레딧은 쓰지 않았다.** 2026-09-18 에 OpenAI 호환(`gpt-4.1-mini`)으로 교체했고
+임베딩도 Voyage 가 아니라 OpenAI `text-embedding-3-small`(코퍼스) / `3-large`(용어사전)다.
+전체 재인덱싱이 $0.017 / 4분이라 추정보다 두 자릿수 싸게 끝났다 —
+근거는 `../docs/운영기록.md` 11-12 · 11-13 절.
 
 ## SSE 이벤트 (Flutter 클라이언트용)
 

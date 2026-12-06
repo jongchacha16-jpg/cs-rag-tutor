@@ -1,6 +1,17 @@
 # CS RAG 튜터: Adaptive RAG 적용 설계 — 질문 복잡도별 검색 전략 라우팅
 
-> **상태**: 설계 문서 (미구현). 코드 변경은 아직 없다.
+> **상태 (2026-12-06 정정)**: 이전 머리말은 *"설계 문서 (미구현). 코드 변경은 아직 없다"* 였다.
+> **라우팅은 구현됐다** — `backend/services/agent/graph.py` 의 `detect_subjects_by_rules()`
+> (규칙 1차) → LLM 보조 → `route_datasources()` 로 6과목 병렬 Fan-out(최대 3과목),
+> `_LLM_ROUTER_COMPARE_RE` 로 비교 질의 오발동 방지. 다중 과목 팬아웃은 2026-11-27 에
+> 처음 측정해 `golden_multi.json` 6/6 통과(종합 1.000)다 —
+> [`평가_2026-11-27.md`](./평가_2026-11-27.md) §12.
+>
+> **§7.2 IR 벤치마크는 실행하지 않았다.** `eval/retrieval_eval.py` 에 전략 열을 넣지
+> 않았고, 측정한 것은 골든셋 A/B 다. §7.2 가 도입 판정 근거로 지정한 `iterative` 분기는
+> **코드에 없는데, 벤치마크로 기각해서가 아니라 측정하지 않은 채 넣지 않은 것**이다.
+> 비교 질의는 다중 과목 Fan-out 이 대신 처리하고 있고 그 방식이 `iterative` 보다
+> 나은지는 재 본 적이 없다.
 > **출처 아키텍처**: LLM_04 `05_Agent/LAR_01_Adaptive_RAG.ipynb` (§3 그래프 통합, §5 IR 벤치마크)
 > **원 논문**: Jeong et al., *Adaptive-RAG: Learning to Adapt Retrieval-Augmented LLMs through Question Complexity* (NAACL 2024)
 > **관련 문서**: [RAG 검색분석 및 LangGraph 설계](RAG_검색분석_및_LangGraph_설계.md) · [Self-RAG 설계](LangGraph_Self_RAG_설계.md) · [Corrective RAG 설계](LangGraph_Corrective_RAG_설계.md)

@@ -1,6 +1,17 @@
 # CS RAG 튜터: Self-RAG 적용 설계 — 3단계 자기 반성 게이트와 LLM-as-Judge 평가
 
-> **상태**: 설계 문서 (미구현). 코드 변경은 아직 없다.
+> **상태 (2026-12-06 정정)**: 이전 머리말은 *"설계 문서 (미구현). 코드 변경은 아직 없다"* 였다.
+> **§2·§5·§7 은 구현됐다** — `backend/services/agent/evaluator.py` 의 결정론적
+> `THRESHOLDS`(faithfulness ≥0.85 · answer_relevance ≥0.80 · total ≥42/60), 6축 60점
+> 리포트, `judge_error` 격리. 비-HITL 에서는 기본 OFF 다(지연 −21%·비용 −18%,
+> [`평가_2026-11-27.md`](./평가_2026-11-27.md) §11), HITL 에서는 강제 ON.
+>
+> **§6 Durable Execution · Time Travel 은 미도입이다.** 본문의 *"backend에는 지금
+> checkpointer가 없고"* 는 더 이상 맞지 않다 — `hitl.py::get_checkpointer()` 가
+> `InMemorySaver` 를 기본으로 제공하고 `interrupt()` / `Command(resume=...)` 가 돈다.
+> 그러나 **Time Travel 절차는 코드에 없다**(`get_state_history` 가 어디에도 없다),
+> **`PostgresSaver` 는 슬롯뿐**이다 — `langgraph-checkpoint-postgres` 가 미설치라
+> 그 분기는 `ImportError` 로 떨어진다. `SqliteSaver` 는 쓰지 않았다.
 > **출처 아키텍처**: LLM_04 `05_Agent/LAR_02_Self_RAG.ipynb` (§2 JudgeOutput, §3 그래프, §4 Time Travel, §5 release_gate)
 > **원 논문**: Asai et al., *Self-RAG: Learning to Retrieve, Generate, and Critique through Self-Reflection* (ICLR 2024)
 > **관련 문서**: [RAG 검색분석 및 LangGraph 설계](RAG_검색분석_및_LangGraph_설계.md) · [Adaptive RAG 설계](LangGraph_Adaptive_RAG_설계.md) · [Corrective RAG 설계](LangGraph_Corrective_RAG_설계.md)

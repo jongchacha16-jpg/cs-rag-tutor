@@ -198,7 +198,11 @@ print(result['system_message'])
 
 ## 6. 후속 설계 문서
 
-§1.2의 한계를 해결하기 위한 아키텍처별 설계(미구현). 세 아키텍처의 비교와 도입 순서 권고는 Corrective RAG 문서 §9에 있다.
+§1.2의 한계를 해결하기 위한 아키텍처별 설계. 세 아키텍처의 비교와 도입 순서 권고는 Corrective RAG 문서 §9에 있다.
+
+**세 문서는 2026-11-27 에 구현됐다**(각 문서 머리말의 「상태」 참조 — 미도입 하위 기능이
+문서마다 다르다). 구현된 코드의 설명은 설계 문서가 아니라 [`implement.md`](./implement.md)
+§4 파일 맵을 본다. 실측은 [`평가_2026-11-27.md`](./평가_2026-11-27.md).
 
 - [Adaptive RAG 설계](LangGraph_Adaptive_RAG_설계.md): 질문 복잡도별 검색 전략 라우팅 (no_retrieval / single_lookup / iterative)
 - [Self-RAG 설계](LangGraph_Self_RAG_설계.md): 관련성·환각·유용성 3단계 게이트와 LLM-as-Judge 평가 하네스
